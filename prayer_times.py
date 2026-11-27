@@ -5,12 +5,15 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from platform_utils import IS_WINDOWS, subprocess_extra_kwargs
 
 PRAYER_NAMES = ["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"]
 DISPLAY_NAMES = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"]
@@ -323,19 +326,169 @@ def geocode_city(city: str, country: str = "", timeout: float = 5.0) -> Optional
     return None
 
 
-def autodetect_location(timeout: float = 4.0) -> Optional[Dict[str, object]]:
-    """Auto-detect approximate location via HTTPS/HTTP IP geolocation."""
-    # Prefer HTTPS endpoint first
+def recommended_method_for_country(country: str) -> str:
+    """Choose the standard prayer calculation method key for a country."""
+    c = (country or "").strip().lower()
+    mapping = {
+        "saudi arabia": "umm_al_qura",
+        "sa": "umm_al_qura",
+        "ksa": "umm_al_qura",
+        "المملكة العربية السعودية": "umm_al_qura",
+        "السعودية": "umm_al_qura",
+        "egypt": "egyptian",
+        "eg": "egyptian",
+        "مصر": "egyptian",
+        "united arab emirates": "dubai",
+        "uae": "dubai",
+        "ae": "dubai",
+        "الإمارات": "dubai",
+        "kuwait": "kuwait",
+        "kw": "kuwait",
+        "الكويت": "kuwait",
+        "qatar": "qatar",
+        "qa": "qatar",
+        "قطر": "qatar",
+        "turkey": "turkey",
+        "türkiye": "turkey",
+        "turkiye": "turkey",
+        "tr": "turkey",
+        "singapore": "singapore",
+        "sg": "singapore",
+        "pakistan": "karachi",
+        "pk": "karachi",
+        "india": "karachi",
+        "in": "karachi",
+        "bangladesh": "karachi",
+        "bd": "karachi",
+        "afghanistan": "karachi",
+        "af": "karachi",
+        "united states": "isna",
+        "united states of america": "isna",
+        "usa": "isna",
+        "us": "isna",
+        "canada": "isna",
+        "ca": "isna",
+    }
+    return mapping.get(c, "mwl")
+
+
+def reverse_geocode(lat: float, lon: float, timeout: float = 5.0) -> Optional[Tuple[str, str]]:
+    """Resolve (lat, lon) to (city, country) via OpenStreetMap Nominatim."""
+    params = urllib.parse.urlencode(
+        {
+            "lat": f"{lat:.6f}",
+            "lon": f"{lon:.6f}",
+            "format": "jsonv2",
+            "accept-language": "en",
+        }
+    )
+    url = f"https://nominatim.openstreetmap.org/reverse?{params}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mihrab/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        addr = data.get("address", {})
+        city = (
+            addr.get("city")
+            or addr.get("town")
+            or addr.get("village")
+            or addr.get("municipality")
+            or addr.get("state")
+            or ""
+        )
+        country = addr.get("country", "")
+        if city or country:
+            return str(city), str(country)
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, OSError):
+        return None
+    return None
+
+
+def _detect_windows_device_coordinates(timeout: float = 4.5) -> Optional[Tuple[float, float]]:
+    """Query Windows Location Services (WinRT Geolocator) silently if permitted."""
+    if not IS_WINDOWS:
+        return None
+    ps_script = (
+        "$ErrorActionPreference = 'Stop'; "
+        "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+        "$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | "
+        "Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and "
+        "$_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]; "
+        "function Await($WinRtTask, $ResultType) { "
+        "  $netTask = $asTaskGeneric.MakeGenericMethod($ResultType).Invoke($null, @($WinRtTask)); "
+        "  $netTask.Wait(3500) | Out-Null; "
+        "  return $netTask.Result "
+        "}; "
+        "[Windows.Devices.Geolocation.Geolocator, Windows.Devices.Geolocation, ContentType = WindowsRuntime] | Out-Null; "
+        "$geo = New-Object Windows.Devices.Geolocation.Geolocator; "
+        "$pos = Await ($geo.GetGeopositionAsync()) ([Windows.Devices.Geolocation.Geoposition]); "
+        "$c = $pos.Coordinate.Point.Position; "
+        "Write-Output (\"{0},{1}\" -f $c.Latitude, $c.Longitude)"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            **subprocess_extra_kwargs(),
+        )
+        if res.returncode != 0:
+            return None
+        line = res.stdout.strip().splitlines()[-1].strip() if res.stdout.strip() else ""
+        if "," not in line:
+            return None
+        lat_s, lon_s = line.split(",", 1)
+        return float(lat_s), float(lon_s)
+    except Exception:
+        return None
+
+
+def autodetect_location(timeout: float = 4.5) -> Optional[Dict[str, object]]:
+    """Auto-detect location via device Location Services first, then HTTPS/HTTP IP geolocation."""
+    coords = _detect_windows_device_coordinates(timeout=timeout)
+    if coords is not None:
+        lat, lon = coords
+        rev = reverse_geocode(lat, lon, timeout=timeout)
+        if rev is not None:
+            city, country = rev
+            return {
+                "city": city,
+                "country": country,
+                "lat": lat,
+                "lon": lon,
+                "method": recommended_method_for_country(country),
+            }
+
     try:
         req = urllib.request.Request("https://ipwho.is/", headers={"User-Agent": "Mihrab/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if data.get("success") is True:
+            country = str(data.get("country", ""))
             return {
-                "city": data.get("city", ""),
-                "country": data.get("country", ""),
+                "city": str(data.get("city", "")),
+                "country": country,
                 "lat": float(data["latitude"]),
                 "lon": float(data["longitude"]),
+                "method": recommended_method_for_country(country),
+            }
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, KeyError, OSError):
+        pass
+
+    try:
+        req = urllib.request.Request("https://ipapi.co/json/", headers={"User-Agent": "Mihrab/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if "latitude" in data and "longitude" in data:
+            country = str(data.get("country_name", ""))
+            return {
+                "city": str(data.get("city", "")),
+                "country": country,
+                "lat": float(data["latitude"]),
+                "lon": float(data["longitude"]),
+                "method": recommended_method_for_country(country),
             }
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, KeyError, OSError):
         pass
@@ -345,11 +498,13 @@ def autodetect_location(timeout: float = 4.0) -> Optional[Dict[str, object]]:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         if data.get("status") == "success":
+            country = str(data.get("country", ""))
             return {
-                "city": data.get("city", ""),
-                "country": data.get("country", ""),
+                "city": str(data.get("city", "")),
+                "country": country,
                 "lat": float(data["lat"]),
                 "lon": float(data["lon"]),
+                "method": recommended_method_for_country(country),
             }
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, KeyError, OSError):
         return None

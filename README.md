@@ -8,7 +8,7 @@
 [![Desktop](https://img.shields.io/badge/Desktop-Python%203.10%2B%20(Tkinter)-90B7C7?style=for-the-badge&logo=python&logoColor=1B1E26&labelColor=232732)](#running-from-source-desktop)
 [![Android](https://img.shields.io/badge/Android-Kotlin%20·%20Jetpack%20Compose-D6B889?style=for-the-badge&logo=android&logoColor=181F1D&labelColor=202926)](#android-apk)
 [![Themes](https://img.shields.io/badge/Themes-WCAG%20AA%20Verified-86B8A2?style=for-the-badge&labelColor=202926)](#-screenshots)
-[![Tests](https://img.shields.io/badge/Tests-20%20Desktop%20%2B%204%20Android-76A891?style=for-the-badge&labelColor=202926)](#-testing)
+[![Tests](https://img.shields.io/badge/Tests-24%20Desktop%20%2B%205%20Android-76A891?style=for-the-badge&labelColor=202926)](#-testing)
 
 [Downloads](#-downloads) · [Screenshots](#-screenshots) · [Platform Matrix](#-cross-platform-engine-matrix) · [Architecture](#-architecture) · [Startup & Auto-Boot](#-startup--auto-start) · [Audio & Radio](#-audio--radio-coordination) · [Build Locally](#-building-release-packages-locally) · [Reference](#-technical-reference)
 
@@ -22,7 +22,7 @@ Pre-built multi-OS binaries and signed APKs are published automatically via GitH
 
 | Platform | Release Artifacts | Install & First-Launch Notes |
 | :--- | :--- | :--- |
-| **Windows (x64)** | `Mihrab-<version>-windows-x64.exe`<br>`Mihrab-<version>-windows-x64.zip` | Standalone PyInstaller binary — zero Python installation required. |
+| **Windows (x64)** | `Mihrab-<version>-windows-x64-setup.exe`<br>`Mihrab-<version>-windows-x64.exe`<br>`Mihrab-<version>-windows-x64.zip` | Per-user installer with Desktop & Start Menu icon (recommended), or standalone portable `.exe` / `.zip` with an in-app **Create Desktop Icon** button in **Settings** — zero Python installation required. |
 | **macOS (Apple Silicon)** | `Mihrab-<version>-macos-arm64.dmg`<br>`Mihrab-<version>-macos-arm64.zip` | Drag `Mihrab.app` to Applications. Right-click → **Open** on first launch if Gatekeeper prompts for unsigned apps. Includes native `AVFoundation` audio helper. |
 | **Linux (x86_64)** | `Mihrab-<version>-linux-x86_64.AppImage`<br>`Mihrab-<version>-linux-x86_64.tar.gz` | Run AppImage (`chmod +x`) or extract tarball and run `install.sh` (installs binary, icon, and `.desktop` launcher). Install `mpv` or `ffmpeg` for streaming/Adhan and `libnotify-bin` for desktop notifications. |
 | **Android (8.0+ / API 26+)** | `Mihrab-<version>-android.apk` | Native Kotlin + Jetpack Compose Material 3 app with exact prayer alarms, boot recovery, foreground live Quran Radio service, and bundled Adhan audio. |
@@ -133,7 +133,7 @@ python main.py
 
 - **Version & Smoke Test:**
   ```bash
-  python main.py --version      # Prints: Mihrab 1.0.0
+  python main.py --version      # Prints: Mihrab 1.0.2
   python main.py --smoke-test   # Verifies bundled adhan.mp3, prayer math ordering, and themes -> OK
   ```
 - **Windows Windowless Launch:** Double-click **`Launch Prayer Widget.bat`** (portable `PATH` resolver: `pyw` → `pythonw` → `python`, zero hardcoded paths) or run `pyw main.py`.
@@ -149,7 +149,7 @@ When running from source, `config.json`, `cache.json`, and `state.json` live in 
 | **macOS (Frozen)** | `~/Library/Application Support/Mihrab/` |
 | **Linux (Frozen)** | `$XDG_CONFIG_HOME/mihrab/` (defaults to `~/.config/mihrab/`) |
 
-On first boot, Mihrab auto-detects approximate city & coordinates via `ip-api.com` (defaulting to Riyadh if offline), caches up to 14 `date|lat|lon|method|madhhab` schedule entries in `cache.json`, and marks any prayer whose `iqama + grace + 30 min` window has already elapsed as `expired_on_boot` so stale alarms never fire after startup.
+On first boot (and at startup when **Use device location & regional broadcast automatically** is enabled), Mihrab detects your device coordinates and city via the OS location service (Windows Location Service / Android `LocationManager`, falling back to IP geolocation APIs and defaulting to Riyadh if offline), auto-selects the regional calculation method and Holy Quran Radio broadcast, caches up to 14 `date|lat|lon|method|madhhab` schedule entries in `cache.json`, and marks any prayer whose `iqama + grace + 30 min` window has already elapsed as `expired_on_boot` so stale alarms never fire after startup. Check-in completion is popup-only (triggered alerts only) and daily timing rolls cleanly into tomorrow's Fajr after Isha.
 
 ### Auto-Start on Login / Boot
 
@@ -209,12 +209,12 @@ Handled automatically via `BootReceiver.kt` listening for `BOOT_COMPLETED`, `TIM
 
 ## 📻 Audio & Radio Coordination
 
-`RadioAlertCoordinator` prevents live Riyadh Holy Quran Radio (`stream.radiojar.com/0tpy1h0kxtzuv`, exponential-backoff auto-reconnect `2s → 4s → 8s`) from colliding with time-critical prayer alerts:
+`RadioAlertCoordinator` automatically selects the regional Holy Quran Radio broadcast (`resolve_station_for_location` / `BroadcastDirectory`: **Riyadh**, **Makkah**, **Cairo**, **Sharjah**, **Algiers**, **Islamabad**, **Turkey**, with Makkah as the global fallback; exponential-backoff auto-reconnect `2s → 4s → 8s`) and coordinates it with time-critical prayer alerts. Live radio is used for Adhan only when the station broadcasts that city's live Adhan; for other cities, radio pauses cleanly during Adhan so bundled `assets/adhan.mp3` plays at the exact local prayer time and resumes automatically after check-in:
 
 | Trigger Event | Live Radio State | Coordinator Action | Alert Audio Pipeline |
 | :--- | :--- | :--- | :--- |
-| **Adhan** | Playing & Audible (`vol > 0`, unmuted) | Reuses active live radio stream | No duplicate stream or chime launched |
-| **Adhan** | Stopped or Muted | Pauses radio if active (remembers state) | Live Quran stream → `assets/adhan.mp3` → 2-note chime |
+| **Adhan** | Playing & Audible (`vol > 0`, unmuted), city matches station live Adhan | Reuses active live radio stream | No duplicate stream or chime launched |
+| **Adhan** | Stopped/Muted or city differs from station live Adhan | Pauses radio if active (remembers state) | City-matched live stream (if supported) or bundled `assets/adhan.mp3` → 2-note chime |
 | **Iqama** | Any active stream | Pauses radio (resumes after check-in) | Rising 3-note chime until checked in |
 | **Missed Iqama** | Any active stream | Pauses radio (resumes after ack) | Urgent alternating chime (`0.55×` interval) until acknowledged |
 | **Manual ▶ Play** | Active `Adhan` alert | Stops alert beeper & marks radio reused | Resumes continuous live radio stream |
@@ -227,17 +227,17 @@ Handled automatically via `BootReceiver.kt` listening for `BOOT_COMPLETED`, `TIM
 
 ```bash
 pip install -r requirements-build.txt
-python scripts/build_desktop.py --version v1.0.0
+python scripts/build_desktop.py --version v1.0.2
 ```
 
-`scripts/build_desktop.py` generates platform icons (`scripts/generate_icons.py`), compiles `scripts/macos_audio_helper.swift` on macOS, builds PyInstaller binaries, runs `--smoke-test`, and outputs platform packages into `release/`.
+`scripts/build_desktop.py` generates platform icons (`scripts/generate_icons.py`), compiles `scripts/macos_audio_helper.swift` on macOS, builds PyInstaller binaries, compiles `scripts/mihrab_installer.iss` via Inno Setup on Windows, runs `--smoke-test`, and outputs platform packages into `release/`.
 
 ### Android APK
 
 Requires **JDK 17**, **Android SDK (API 35)**, and **Gradle 8.9+**:
 
 ```bash
-gradle -p android testDebugUnitTest assembleRelease -PversionName=1.0.0
+gradle -p android testDebugUnitTest assembleRelease -PversionName=1.0.2
 ```
 
 Outputs `android/app/build/outputs/apk/release/app-release.apk` (supports optional signing via `MIHRAB_KEYSTORE_PATH`, `MIHRAB_KEYSTORE_PASSWORD`, `MIHRAB_KEY_ALIAS`, `MIHRAB_KEY_PASSWORD`). Pushing any `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish all 4 platform artifacts.
@@ -273,6 +273,7 @@ Outputs `android/app/build/outputs/apk/release/app-release.apk` (supports option
   "country": "Saudi Arabia",
   "lat": 24.7136,
   "lon": 46.6753,
+  "auto_location": true,
   "method": "umm_al_qura",
   "madhhab": "standard",
   "use_aladhan_api": true,
@@ -326,9 +327,10 @@ mihrab/
 ├── prayer_times.py                 # Aladhan API sync, 14-day cache, astronomical solver & Nominatim
 ├── alert_state.py                  # Daily Adhan / Iqama / Missed-Iqama state machine & boot expiration
 ├── notifier.py                     # WinRT/osascript/notify-send toasts, Adhan playback & WAV chimes
-├── quran_radio.py                  # Cross-platform Riyadh Quran Radio controller & alert coordinator
+├── quran_radio.py                  # Cross-platform regional Quran Radio controller & alert coordinator
 ├── scripts/
 │   ├── build_desktop.py            # Multi-OS PyInstaller packager (.exe/.zip/.dmg/.AppImage/.tar.gz)
+│   ├── mihrab_installer.iss        # Windows Inno Setup 6 installer script (Desktop + Start Menu icons)
 │   ├── generate_icons.py           # Generates .ico, .icns, .png & Android mipmap launcher icons
 │   └── macos_audio_helper.swift    # Native macOS AVFoundation stream helper
 ├── android/                        # Native Kotlin + Jetpack Compose Android app & Gradle project
@@ -338,7 +340,7 @@ mihrab/
 ├── Launch Prayer Widget.bat        # Portable console-free Windows launcher (pyw -> pythonw -> python)
 ├── requirements.txt                # Runtime dependency (Pillow>=10.0.0 optional)
 ├── requirements-build.txt          # Build dependencies (Pillow + PyInstaller)
-└── test_prayer_widget.py           # Desktop unit test suite (20 tests across 7 test classes)
+└── test_prayer_widget.py           # Desktop unit test suite (24 tests across 7 test classes)
 ```
 
 ---
@@ -348,12 +350,12 @@ mihrab/
 ### Desktop Unit Tests & Smoke Check
 
 ```bash
-python -m unittest discover -p "test_*.py" -v   # 20 tests across 7 classes
+python -m unittest discover -p "test_*.py" -v   # 24 tests across 7 classes
 python main.py --smoke-test                     # Asset, astronomical math & theme verification
 ```
 
 ### Android Unit Tests
 
 ```bash
-gradle -p android testDebugUnitTest               # 4 JUnit tests in PrayerCoreTest.kt
+gradle -p android testDebugUnitTest               # 5 JUnit tests in PrayerCoreTest.kt
 ```

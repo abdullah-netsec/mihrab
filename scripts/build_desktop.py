@@ -43,6 +43,10 @@ install -m 755 "${SCRIPT_DIR}/mihrab" "${PREFIX}/bin/mihrab"
 install -m 644 "${SCRIPT_DIR}/mihrab.png" "${PREFIX}/share/icons/hicolor/512x512/apps/mihrab.png"
 sed "s|^Exec=.*|Exec=${PREFIX}/bin/mihrab|" "${SCRIPT_DIR}/mihrab.desktop" > "${PREFIX}/share/applications/mihrab.desktop"
 chmod 644 "${PREFIX}/share/applications/mihrab.desktop"
+if [ -d "${HOME}/Desktop" ]; then
+  cp "${PREFIX}/share/applications/mihrab.desktop" "${HOME}/Desktop/Mihrab.desktop"
+  chmod 755 "${HOME}/Desktop/Mihrab.desktop"
+fi
 echo "Installed Mihrab to ${PREFIX}/bin/mihrab"
 """
 
@@ -106,6 +110,8 @@ def build_windows(version: str) -> None:
         f"{ASSETS_DIR / 'adhan.mp3'};assets",
         "--add-data",
         f"{ASSETS_DIR / 'mihrab.png'};assets",
+        "--add-data",
+        f"{ASSETS_DIR / 'mihrab.ico'};assets",
         "--hidden-import",
         "PIL._tkinter_finder",
         str(ROOT_DIR / "main.py"),
@@ -125,6 +131,18 @@ def build_windows(version: str) -> None:
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(exe_path, arcname="Mihrab.exe")
         zf.write(ROOT_DIR / "README.md", arcname="README.md")
+
+    iscc = shutil.which("iscc") or shutil.which("ISCC.exe")
+    if not iscc:
+        candidate = Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe")
+        if candidate.is_file():
+            iscc = str(candidate)
+    iss_path = ROOT_DIR / "scripts" / "mihrab_installer.iss"
+    if iscc and iss_path.is_file():
+        app_ver = version.lstrip("v")
+        run_cmd([iscc, f"/DAppVersion={app_ver}", f"/DReleaseTag={version}", str(iss_path)])
+        out_setup = RELEASE_DIR / f"Mihrab-{version}-windows-x64-setup.exe"
+        print(f"Windows installer ready: {out_setup}", flush=True)
 
     print(f"Windows artifacts ready: {out_exe}, {out_zip}", flush=True)
 

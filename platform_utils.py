@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Optional
 
 APP_NAME = "Mihrab"
 APP_ID = "com.mihrab.app"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
@@ -254,3 +255,122 @@ def set_autostart(enabled: bool, script_path: Optional[Path] = None) -> None:
         desktop_path.write_text(desktop_content, encoding="utf-8")
     except OSError:
         pass
+
+
+def create_desktop_shortcut(
+    script_path: Optional[Path] = None,
+    target_exe: Optional[Path] = None,
+) -> tuple[bool, str]:
+    """Create a Desktop icon (and Start Menu / app menu launcher) for Mihrab."""
+    resolved_script = (script_path or get_resource_path("main.py")).resolve()
+
+    if IS_WINDOWS:
+        if target_exe is not None:
+            exe_path = Path(target_exe).resolve()
+            args = ""
+            work_dir = exe_path.parent
+        elif IS_FROZEN:
+            exe_path = Path(sys.executable).resolve()
+            args = ""
+            work_dir = exe_path.parent
+        else:
+            pythonw = Path(sys.executable).with_name("pythonw.exe")
+            exe_path = (pythonw if pythonw.exists() else Path(sys.executable)).resolve()
+            args = f'"{resolved_script}"'
+            work_dir = resolved_script.parent
+
+        ico_candidate = work_dir / "mihrab.ico"
+        if not ico_candidate.is_file():
+            ico_candidate = get_resource_path("assets", "mihrab.ico")
+        if ico_candidate.is_file() and (target_exe is None and not IS_FROZEN):
+            icon_loc = f"{ico_candidate},0"
+        elif ico_candidate.is_file() and (work_dir / "mihrab.ico").is_file():
+            icon_loc = f"{work_dir / 'mihrab.ico'},0"
+        else:
+            icon_loc = f"{exe_path},0"
+
+        def _ps_q(val: str) -> str:
+            return val.replace("'", "''")
+
+        ps_script = (
+            "$ErrorActionPreference = 'Stop'; "
+            "$ws = New-Object -ComObject WScript.Shell; "
+            "$desktop = [Environment]::GetFolderPath('Desktop'); "
+            "$programs = [Environment]::GetFolderPath('Programs'); "
+            "$targets = @((Join-Path $desktop 'Mihrab.lnk'), (Join-Path $programs 'Mihrab.lnk')); "
+            "foreach ($lnkPath in $targets) { "
+            "  $sc = $ws.CreateShortcut($lnkPath); "
+            f"  $sc.TargetPath = '{_ps_q(str(exe_path))}'; "
+            f"  $sc.Arguments = '{_ps_q(args)}'; "
+            f"  $sc.WorkingDirectory = '{_ps_q(str(work_dir))}'; "
+            f"  $sc.IconLocation = '{_ps_q(icon_loc)}'; "
+            "  $sc.Description = 'Mihrab - Prayer Times & Holy Quran Radio'; "
+            "  $sc.Save() "
+            "}; "
+            "Write-Output (Join-Path $desktop 'Mihrab.lnk')"
+        )
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+                **subprocess_extra_kwargs(),
+            )
+            if res.returncode == 0:
+                created = res.stdout.strip() or "Desktop\\Mihrab.lnk"
+                return True, f"Created Desktop & Start Menu shortcuts ({created})"
+            err = (res.stderr or res.stdout).strip() or "PowerShell shortcut creation failed"
+            return False, err
+        except Exception as exc:
+            return False, str(exc)
+
+    if IS_MACOS:
+        return True, "Drag Mihrab.app to Applications from the DMG."
+
+    appimage = os.environ.get("APPIMAGE")
+    if appimage:
+        exec_cmd = f'"{Path(appimage).resolve()}"'
+    elif IS_FROZEN:
+        exec_cmd = f'"{Path(sys.executable).resolve()}"'
+    else:
+        exec_cmd = f'"{Path(sys.executable).resolve()}" "{resolved_script}"'
+
+    icon_dest = Path.home() / ".local" / "share" / "icons" / "hicolor" / "512x512" / "apps" / "mihrab.png"
+    icon_src = get_resource_path("assets", "mihrab.png")
+    try:
+        if icon_src.is_file():
+            icon_dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(icon_src, icon_dest)
+    except OSError:
+        pass
+
+    desktop_entry = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Version=1.0\n"
+        f"Name={APP_NAME}\n"
+        "Comment=Prayer Times, Iqama Reminders & Live Quran Radio\n"
+        f"Exec={exec_cmd}\n"
+        f"Icon={icon_dest if icon_dest.is_file() else 'mihrab'}\n"
+        "Terminal=false\n"
+        "Categories=Utility;\n"
+        "StartupWMClass=Mihrab\n"
+    )
+
+    try:
+        apps_dir = Path.home() / ".local" / "share" / "applications"
+        apps_dir.mkdir(parents=True, exist_ok=True)
+        app_file = apps_dir / "mihrab.desktop"
+        app_file.write_text(desktop_entry, encoding="utf-8", newline="\n")
+
+        user_desktop = Path.home() / "Desktop"
+        if user_desktop.is_dir():
+            desk_file = user_desktop / "Mihrab.desktop"
+            desk_file.write_text(desktop_entry, encoding="utf-8", newline="\n")
+            desk_file.chmod(0o755)
+            return True, f"Created Desktop & application launcher ({desk_file})"
+        return True, f"Created application launcher ({app_file})"
+    except OSError as exc:
+        return False, str(exc)

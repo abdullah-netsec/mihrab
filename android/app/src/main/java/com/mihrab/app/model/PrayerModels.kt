@@ -7,7 +7,15 @@ val PRAYER_NAMES = listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
 val DISPLAY_NAMES = listOf("Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha")
 
 const val RIYADH_QURAN_RADIO_URL = "https://stream.radiojar.com/0tpy1h0kxtzuv"
+const val MAKKAH_QURAN_RADIO_URL = "https://stream.radiojar.com/4wqre23fytzuv"
 const val RADIO_STATION_NAME = "Riyadh \u00b7 Holy Quran Radio"
+
+data class BroadcastStation(
+    val key: String,
+    val name: String,
+    val url: String,
+    val supportsLiveAdhan: Boolean = false,
+)
 
 data class CalculationMethodSpec(
     val key: String,
@@ -63,6 +71,7 @@ data class MihrabConfig(
     val adjustments: Map<String, Int> = defaultAdjustments(),
     val beepIntervalSec: Double = 3.0,
     val missedIqamaGraceMinutes: Int = 5,
+    val autoLocation: Boolean = true,
     val theme: String = "misty_sage",
     val radioVolume: Int = 75,
     val radioMuted: Boolean = false,

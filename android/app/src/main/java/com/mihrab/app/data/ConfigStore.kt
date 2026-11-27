@@ -51,6 +51,7 @@ class ConfigStore(private val store: KeyValueStore) {
                 adjustments = adj,
                 beepIntervalSec = obj.optDouble("beep_interval_sec", 3.0).coerceAtLeast(1.0),
                 missedIqamaGraceMinutes = obj.optInt("missed_iqama_grace_minutes", 5).coerceAtLeast(1),
+                autoLocation = obj.optBoolean("auto_location", true),
                 theme = obj.optString("theme", "misty_sage"),
                 radioVolume = obj.optInt("radio_volume", 75).coerceIn(0, 100),
                 radioMuted = obj.optBoolean("radio_muted", false),
@@ -78,6 +79,7 @@ class ConfigStore(private val store: KeyValueStore) {
             .put("adjustments", adjObj)
             .put("beep_interval_sec", config.beepIntervalSec)
             .put("missed_iqama_grace_minutes", config.missedIqamaGraceMinutes)
+            .put("auto_location", config.autoLocation)
             .put("theme", config.theme)
             .put("radio_volume", config.radioVolume)
             .put("radio_muted", config.radioMuted)

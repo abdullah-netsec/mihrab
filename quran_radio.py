@@ -12,13 +12,128 @@ import tempfile
 import threading
 import time
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from platform_utils import IS_LINUX, IS_MACOS, IS_WINDOWS, get_resource_path, subprocess_extra_kwargs
 
 RIYADH_QURAN_RADIO_URL = "https://stream.radiojar.com/0tpy1h0kxtzuv"
+MAKKAH_QURAN_RADIO_URL = "https://stream.radiojar.com/4wqre23fytzuv"
 RADIO_STATION_NAME = "Riyadh · Holy Quran Radio"
+
+
+@dataclass(frozen=True)
+class BroadcastStation:
+    """Regional Holy Quran Radio station resolved from device location."""
+
+    key: str
+    name: str
+    url: str
+    supports_live_adhan: bool = False
+
+
+@dataclass(frozen=True)
+class _StationRule:
+    key: str
+    name: str
+    url: str
+    countries: frozenset[str]
+    city_matches: frozenset[str]
+    live_adhan_cities: frozenset[str]
+
+
+_STATION_RULES: tuple[_StationRule, ...] = (
+    _StationRule(
+        key="makkah",
+        name="Makkah · Holy Quran Radio",
+        url=MAKKAH_QURAN_RADIO_URL,
+        countries=frozenset(),
+        city_matches=frozenset({"makkah", "mecca", "مكة", "jeddah", "جدة", "taif", "madinah", "medina", "المدينة"}),
+        live_adhan_cities=frozenset({"makkah", "mecca", "مكة"}),
+    ),
+    _StationRule(
+        key="riyadh",
+        name="Riyadh · Holy Quran Radio",
+        url=RIYADH_QURAN_RADIO_URL,
+        countries=frozenset({"saudi arabia", "sa", "ksa", "السعودية", "المملكة العربية السعودية"}),
+        city_matches=frozenset({"riyadh", "ar riyad", "الرياض", "diriyah", "al kharj"}),
+        live_adhan_cities=frozenset({"riyadh", "ar riyad", "الرياض", "diriyah", "al kharj"}),
+    ),
+    _StationRule(
+        key="cairo",
+        name="Cairo · Holy Quran Radio",
+        url="https://stream.radiojar.com/8s5u5tpdtwzuv",
+        countries=frozenset({"egypt", "eg", "مصر"}),
+        city_matches=frozenset({"cairo", "al qahirah", "giza", "القاهرة", "الجيزة", "helwan", "new cairo", "6th of october", "alexandria"}),
+        live_adhan_cities=frozenset({"cairo", "al qahirah", "giza", "القاهرة", "الجيزة", "helwan", "new cairo", "6th of october"}),
+    ),
+    _StationRule(
+        key="sharjah",
+        name="Sharjah · Holy Quran Radio",
+        url="https://l3.itworkscdn.net/smcquranlive/quranradiolive/icecast.audio",
+        countries=frozenset({"united arab emirates", "uae", "ae", "الإمارات"}),
+        city_matches=frozenset({"sharjah", "dubai", "abu dhabi", "ajman", "umm al quwain", "الشارقة", "دبي", "عجمان"}),
+        live_adhan_cities=frozenset({"sharjah", "dubai", "ajman", "umm al quwain", "الشارقة", "دبي", "عجمان"}),
+    ),
+    _StationRule(
+        key="algiers",
+        name="Algiers · Holy Quran Radio",
+        url="https://webradio1.tda.dz:8001/Coran_64K.mp3",
+        countries=frozenset({"algeria", "dz", "الجزائر"}),
+        city_matches=frozenset({"algiers", "alger", "الجزائر"}),
+        live_adhan_cities=frozenset({"algiers", "alger", "الجزائر"}),
+    ),
+    _StationRule(
+        key="islamabad",
+        name="Islamabad · Soutul Quran Radio",
+        url="https://whmsonic.radio.gov.pk:7002/stream?type=http&nocache=12",
+        countries=frozenset({"pakistan", "pk"}),
+        city_matches=frozenset({"islamabad", "rawalpindi", "lahore", "karachi"}),
+        live_adhan_cities=frozenset({"islamabad", "rawalpindi"}),
+    ),
+    _StationRule(
+        key="turkey",
+        name="Turkey · Radyo Kuran",
+        url="https://anadolu.liderhost.com.tr:8555/stream",
+        countries=frozenset({"turkey", "türkiye", "turkiye", "tr"}),
+        city_matches=frozenset({"istanbul", "ankara", "bursa", "izmir", "konya"}),
+        live_adhan_cities=frozenset({"istanbul", "ankara", "bursa", "izmir"}),
+    ),
+)
+
+
+def resolve_station_for_location(city: str, country: str = "") -> BroadcastStation:
+    """Resolve the best live Quran Radio station & live-Adhan match for a city/country."""
+    city_l = (city or "").strip().lower()
+    country_l = (country or "").strip().lower()
+
+    if city_l:
+        for rule in _STATION_RULES:
+            if city_l in rule.city_matches or city_l in rule.live_adhan_cities:
+                return BroadcastStation(
+                    key=rule.key,
+                    name=rule.name,
+                    url=rule.url,
+                    supports_live_adhan=city_l in rule.live_adhan_cities,
+                )
+
+    if country_l:
+        for rule in _STATION_RULES:
+            if country_l in rule.countries:
+                return BroadcastStation(
+                    key=rule.key,
+                    name=rule.name,
+                    url=rule.url,
+                    supports_live_adhan=bool(city_l and city_l in rule.live_adhan_cities),
+                )
+
+    return BroadcastStation(
+        key="makkah",
+        name="Makkah · Holy Quran Radio",
+        url=MAKKAH_QURAN_RADIO_URL,
+        supports_live_adhan=False,
+    )
 
 RADIO_STATE_STOPPED = "stopped"
 RADIO_STATE_CONNECTING = "connecting"
@@ -463,7 +578,7 @@ def _terminate_proc(proc: Optional[Any], graceful_timeout: float = 1.5) -> None:
 
 
 class QuranRadioPlayer:
-    """Streams live Riyadh Quran Radio in the background with live volume, mute, and auto-reconnect."""
+    """Streams live Quran Radio in the background with live volume, mute, and auto-reconnect."""
 
     def __init__(
         self,
@@ -474,9 +589,11 @@ class QuranRadioPlayer:
         url_resolver: Optional[Callable[[str], str]] = None,
         proc_factory: Optional[Callable[[list[str]], Any]] = None,
         reconnect_delays: tuple[float, ...] = (2.0, 4.0, 8.0),
+        station_name: str = RADIO_STATION_NAME,
     ) -> None:
         self._lock = threading.Lock()
         self._stream_url = stream_url
+        self._station_name = station_name or RADIO_STATION_NAME
         self._volume = max(0, min(100, int(volume)))
         self._muted = bool(muted)
         self._on_state_change = on_state_change
@@ -490,7 +607,42 @@ class QuranRadioPlayer:
         self._proc: Optional[Any] = None
         self._thread: Optional[threading.Thread] = None
         self._state = RADIO_STATE_STOPPED
-        self._detail = RADIO_STATION_NAME
+        self._detail = self._station_name
+
+    @property
+    def station_name(self) -> str:
+        with self._lock:
+            return self._station_name
+
+    def set_station(self, stream_url: str, station_name: str) -> None:
+        """Update target stream URL/name and smoothly switch if currently active."""
+        restart_needed = False
+        emit_pair: Optional[tuple[str, str]] = None
+        new_name = station_name or RADIO_STATION_NAME
+        with self._lock:
+            url_changed = stream_url != self._stream_url
+            name_changed = new_name != self._station_name
+            if not url_changed and not name_changed:
+                return
+            self._stream_url = stream_url
+            self._station_name = new_name
+            if self._state in (
+                RADIO_STATE_CONNECTING,
+                RADIO_STATE_PLAYING,
+                RADIO_STATE_RECONNECTING,
+            ):
+                restart_needed = url_changed
+                if not url_changed and self._state == RADIO_STATE_PLAYING:
+                    self._detail = new_name
+                    emit_pair = (self._state, self._detail)
+            else:
+                self._detail = new_name
+                emit_pair = (self._state, self._detail)
+        if emit_pair is not None:
+            self._emit_state(*emit_pair)
+        if restart_needed:
+            self.stop(wait=True)
+            self.start()
 
     @property
     def state(self) -> str:
@@ -572,7 +724,7 @@ class QuranRadioPlayer:
             self._stop_event = threading.Event()
             stop_ev = self._stop_event
             self._state = RADIO_STATE_CONNECTING
-            self._detail = "Connecting to Riyadh broadcast…"
+            self._detail = f"Connecting to {self._station_name}…"
             emit_pair = (self._state, self._detail)
             thread = threading.Thread(
                 target=self._stream_loop,
@@ -593,9 +745,9 @@ class QuranRadioPlayer:
             self._proc = None
             thread = self._thread
             self._thread = None
-            if self._state != RADIO_STATE_STOPPED or self._detail != RADIO_STATION_NAME:
+            if self._state != RADIO_STATE_STOPPED or self._detail != self._station_name:
                 self._state = RADIO_STATE_STOPPED
-                self._detail = RADIO_STATION_NAME
+                self._detail = self._station_name
                 emit_pair = (self._state, self._detail)
 
         if emit_pair is not None:
@@ -660,9 +812,11 @@ class QuranRadioPlayer:
                 if session_id != self._session_id:
                     return
                 init_vol = 0 if self._muted else self._volume
+                target_url = self._stream_url
+                station_label = self._station_name
 
             try:
-                resolved_url = self._url_resolver(self._stream_url)
+                resolved_url = self._url_resolver(target_url)
             except Exception:
                 resolved_url = ""
 
@@ -745,7 +899,7 @@ class QuranRadioPlayer:
                             if not self._set_state_for_session(
                                 session_id,
                                 RADIO_STATE_PLAYING,
-                                RADIO_STATION_NAME,
+                                station_label,
                             ):
                                 break
                             # Sync volume in case user dragged the slider while connecting
@@ -806,11 +960,16 @@ class RadioAlertCoordinator:
         self.paused_for_alert: bool = False
         self.adhan_reused_radio: bool = False
 
-    def on_alert_triggered(self, alert_kind: str, radio: QuranRadioPlayer) -> bool:
+    def on_alert_triggered(
+        self,
+        alert_kind: str,
+        radio: QuranRadioPlayer,
+        live_adhan_matches_city: bool = True,
+    ) -> bool:
         """Handle a prayer alert; return True if BeepAlarmController should start."""
         if alert_kind == "adhan":
-            if radio.is_audible:
-                # User is already listening live; do not launch a duplicate stream.
+            if live_adhan_matches_city and radio.is_audible:
+                # User is already listening live to this city's broadcast; do not launch a duplicate stream.
                 self.adhan_reused_radio = True
                 return False
             self.adhan_reused_radio = False

@@ -20,10 +20,13 @@ import androidx.lifecycle.lifecycleScope
 import com.mihrab.app.audio.PrayerAlertController
 import com.mihrab.app.audio.QuranRadioService
 import com.mihrab.app.data.AlertStateManager
+import com.mihrab.app.data.BroadcastDirectory
 import com.mihrab.app.data.ConfigStore
+import com.mihrab.app.data.DeviceLocationHelper
 import com.mihrab.app.data.PrayerRepository
 import com.mihrab.app.model.ActiveAlert
 import com.mihrab.app.model.AlertKind
+import com.mihrab.app.model.BroadcastStation
 import com.mihrab.app.model.DayPrayerSchedule
 import com.mihrab.app.model.MihrabConfig
 import com.mihrab.app.notifications.PrayerAlarmReceiver
@@ -57,8 +60,18 @@ class MainActivity : ComponentActivity() {
     private var showSettings by mutableStateOf(false)
     private var stateVersion by mutableIntStateOf(0)
 
-    private val notifPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            val locationGranted = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            if (locationGranted && config.autoLocation) {
+                lifecycleScope.launch {
+                    refreshDeviceLocation(forceScheduleReload = true)
+                }
+            }
+        }
+
+    private fun currentStation(): BroadcastStation =
+        BroadcastDirectory.resolveStation(config.city, config.country)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,23 +83,17 @@ class MainActivity : ComponentActivity() {
 
         val firstLaunch = !configStore.hasSavedConfig()
         config = configStore.load()
+        val initialStation = currentStation()
+        QuranRadioService.setStation(this, initialStation.url, initialStation.name)
         applyEdgeToEdge(config.theme)
 
-        requestNotificationPermissionIfNeeded()
+        requestPermissionsIfNeeded()
         PrayerAlarmReceiver.ensureChannels(this)
 
         lifecycleScope.launch {
-            if (firstLaunch) {
-                val detected = repository.autodetectLocation()
-                if (detected != null) {
-                    config = config.copy(
-                        city = detected.city.ifBlank { config.city },
-                        country = detected.country.ifBlank { config.country },
-                        lat = detected.lat,
-                        lon = detected.lon,
-                    )
-                    configStore.save(config)
-                } else {
+            if (firstLaunch || config.autoLocation) {
+                refreshDeviceLocation(forceScheduleReload = false)
+                if (firstLaunch && !configStore.hasSavedConfig()) {
                     configStore.save(config)
                 }
             }
@@ -111,6 +118,8 @@ class MainActivity : ComponentActivity() {
                         onSave = { newCfg ->
                             config = newCfg
                             configStore.save(newCfg)
+                            val st = currentStation()
+                            QuranRadioService.setStation(this, st.url, st.name)
                             applyEdgeToEdge(newCfg.theme)
                             showSettings = false
                             lifecycleScope.launch {
@@ -154,8 +163,15 @@ class MainActivity : ComponentActivity() {
                                 alertController.onManualRadioStop()
                                 QuranRadioService.stop(this)
                             } else {
+                                val st = currentStation()
                                 alertController.onManualRadioPlay(activeAlert?.kind)
-                                QuranRadioService.start(this, config.radioVolume, config.radioMuted)
+                                QuranRadioService.start(
+                                    this,
+                                    config.radioVolume,
+                                    config.radioMuted,
+                                    st.url,
+                                    st.name,
+                                )
                             }
                         },
                         onToggleRadioMute = {
@@ -209,15 +225,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
+    private fun requestPermissionsIfNeeded() {
+        val needed = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private suspend fun refreshDeviceLocation(forceScheduleReload: Boolean) {
+        val detected = DeviceLocationHelper.detectLocation(this, repository) ?: return
+        val newCity = detected.city.ifBlank { config.city }
+        val newCountry = detected.country.ifBlank { config.country }
+        val moved = kotlin.math.abs(detected.lat - config.lat) > 0.1 ||
+            kotlin.math.abs(detected.lon - config.lon) > 0.1
+        val cityChanged = !newCity.equals(config.city, ignoreCase = true) ||
+            !newCountry.equals(config.country, ignoreCase = true)
+        if (!moved && !cityChanged && configStore.hasSavedConfig()) {
+            return
+        }
+        val recMethod = BroadcastDirectory.recommendedMethodForCountry(newCountry)
+        config = config.copy(
+            city = newCity,
+            country = newCountry,
+            lat = detected.lat,
+            lon = detected.lon,
+            method = recMethod,
+        )
+        configStore.save(config)
+        val st = currentStation()
+        QuranRadioService.setStation(this, st.url, st.name)
+        if (forceScheduleReload) {
+            repository.clearCache()
+            loadSchedule(boot = false, forceRefresh = true)
         }
     }
 
@@ -266,7 +317,7 @@ class MainActivity : ComponentActivity() {
     private fun triggerAlertUiAndSound(alert: ActiveAlert, postNotification: Boolean) {
         activeAlert = alert
         showCheckInModal = true
-        alertController.onAlertTriggered(alert.kind, config.beepIntervalSec)
+        alertController.onAlertTriggered(alert.kind, config.beepIntervalSec, currentStation())
         if (postNotification) {
             val formatted = alert.eventTime.format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
             PrayerAlarmReceiver.postAlertNotification(this, alert.prayer, alert.kind, formatted)
@@ -294,7 +345,7 @@ class MainActivity : ComponentActivity() {
     private fun clearActiveAlert() {
         activeAlert = null
         showCheckInModal = false
-        alertController.onAlertCleared(config.radioVolume, config.radioMuted)
+        alertController.onAlertCleared(config.radioVolume, config.radioMuted, currentStation())
     }
 
     private fun handleIntentAlert(intent: Intent?) {

@@ -32,6 +32,7 @@ from prayer_times import (
     DayPrayerSchedule,
     PrayerScheduleManager,
     calculate_astronomical_times,
+    recommended_method_for_country,
 )
 from quran_radio import (
     RADIO_STATE_CONNECTING,
@@ -41,6 +42,7 @@ from quran_radio import (
     RADIO_STATE_STOPPED,
     QuranRadioPlayer,
     RadioAlertCoordinator,
+    resolve_station_for_location,
 )
 from ui_theme import (
     DEFAULT_THEME,
@@ -483,6 +485,45 @@ class TestQuranRadioPlayer(unittest.TestCase):
             resolve_gate.set()
             player.stop(wait=True)
 
+    def test_set_station_updates_name_and_url(self) -> None:
+        player = QuranRadioPlayer()
+        player.set_station("https://stream.radiojar.com/8s5u5tpdtwzuv", "Cairo · Holy Quran Radio")
+        self.assertEqual(player.station_name, "Cairo · Holy Quran Radio")
+        self.assertEqual(player.detail, "Cairo · Holy Quran Radio")
+
+    def test_location_broadcast_and_method_resolution(self) -> None:
+        riyadh = resolve_station_for_location("Riyadh", "Saudi Arabia")
+        self.assertEqual(riyadh.key, "riyadh")
+        self.assertTrue(riyadh.supports_live_adhan)
+
+        makkah = resolve_station_for_location("Makkah", "Saudi Arabia")
+        self.assertEqual(makkah.key, "makkah")
+        self.assertTrue(makkah.supports_live_adhan)
+
+        jeddah = resolve_station_for_location("Jeddah", "Saudi Arabia")
+        self.assertEqual(jeddah.key, "makkah")
+        self.assertFalse(jeddah.supports_live_adhan)
+
+        cairo = resolve_station_for_location("Cairo", "Egypt")
+        self.assertEqual(cairo.key, "cairo")
+        self.assertTrue(cairo.supports_live_adhan)
+
+        dubai = resolve_station_for_location("Dubai", "United Arab Emirates")
+        self.assertEqual(dubai.key, "sharjah")
+        self.assertTrue(dubai.supports_live_adhan)
+
+        london = resolve_station_for_location("London", "United Kingdom")
+        self.assertEqual(london.key, "makkah")
+        self.assertFalse(london.supports_live_adhan)
+
+        self.assertEqual(recommended_method_for_country("Saudi Arabia"), "umm_al_qura")
+        self.assertEqual(recommended_method_for_country("Egypt"), "egyptian")
+        self.assertEqual(recommended_method_for_country("United Arab Emirates"), "dubai")
+        self.assertEqual(recommended_method_for_country("United States"), "isna")
+        self.assertEqual(recommended_method_for_country("Turkey"), "turkey")
+        self.assertEqual(recommended_method_for_country("Pakistan"), "karachi")
+        self.assertEqual(recommended_method_for_country("United Kingdom"), "mwl")
+
 
 class TestRadioAlertCoordinator(unittest.TestCase):
     def _make_playing_radio(self, muted: bool = False) -> QuranRadioPlayer:
@@ -558,6 +599,21 @@ class TestRadioAlertCoordinator(unittest.TestCase):
         self.assertEqual(stopped, [True])
         self.assertFalse(coord.paused_for_alert)
         self.assertTrue(coord.adhan_reused_radio)
+
+    def test_adhan_non_local_broadcast_pauses_and_resumes(self) -> None:
+        radio = self._make_playing_radio(muted=False)
+        coord = RadioAlertCoordinator()
+        try:
+            should_beep = coord.on_alert_triggered("adhan", radio, live_adhan_matches_city=False)
+            self.assertTrue(should_beep)
+            self.assertFalse(coord.adhan_reused_radio)
+            self.assertTrue(coord.paused_for_alert)
+            self.assertEqual(radio.state, RADIO_STATE_STOPPED)
+
+            self.assertTrue(coord.on_alert_cleared(radio))
+            self.assertTrue(_wait_until(lambda: radio.state == RADIO_STATE_PLAYING))
+        finally:
+            radio.stop(wait=True)
 
 
 class TestConfigAndSlider(unittest.TestCase):

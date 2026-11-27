@@ -46,10 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mihrab.app.data.BroadcastDirectory
+import com.mihrab.app.data.DeviceLocationHelper
 import com.mihrab.app.data.PrayerRepository
 import com.mihrab.app.model.AlertKind
 import com.mihrab.app.model.CALCULATION_METHODS
@@ -74,6 +77,7 @@ fun SettingsScreen(
     onTestAlert: (AlertKind) -> Unit,
 ) {
     val p = LocalMihrabPalette.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var selectedTheme by remember { mutableStateOf(initialConfig.theme) }
@@ -81,6 +85,7 @@ fun SettingsScreen(
     var country by remember { mutableStateOf(initialConfig.country) }
     var latText by remember { mutableStateOf(String.format(Locale.US, "%.4f", initialConfig.lat)) }
     var lonText by remember { mutableStateOf(String.format(Locale.US, "%.4f", initialConfig.lon)) }
+    var autoLocation by remember { mutableStateOf(initialConfig.autoLocation) }
     var methodKey by remember { mutableStateOf(initialConfig.method) }
     var madhhab by remember { mutableStateOf(initialConfig.madhhab) }
     var useAladhanApi by remember { mutableStateOf(initialConfig.useAladhanApi) }
@@ -241,6 +246,7 @@ fun SettingsScreen(
                                 } else {
                                     latText = String.format(Locale.US, "%.4f", res.lat)
                                     lonText = String.format(Locale.US, "%.4f", res.lon)
+                                    autoLocation = false
                                     statusBanner = "Updated coordinates for ${res.displayName}"
                                 }
                             }
@@ -252,8 +258,8 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                statusBanner = "Detecting location\u2026"
-                                val res = repository.autodetectLocation()
+                                statusBanner = "Detecting device location\u2026"
+                                val res = DeviceLocationHelper.detectLocation(context, repository)
                                 if (res == null) {
                                     statusBanner = "Auto-detect failed. Enter coordinates manually."
                                 } else {
@@ -261,6 +267,8 @@ fun SettingsScreen(
                                     country = res.country.ifBlank { country }
                                     latText = String.format(Locale.US, "%.4f", res.lat)
                                     lonText = String.format(Locale.US, "%.4f", res.lon)
+                                    methodKey = BroadcastDirectory.recommendedMethodForCountry(country)
+                                    autoLocation = true
                                     statusBanner = "Detected $city, $country"
                                 }
                             }
@@ -269,6 +277,20 @@ fun SettingsScreen(
                     ) {
                         Text("Auto-Detect", color = p.fgPrimary, fontSize = 12.sp)
                     }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "Use device location & regional broadcast automatically",
+                        color = p.fgPrimary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(checked = autoLocation, onCheckedChange = { autoLocation = it })
                 }
             }
 
@@ -451,6 +473,7 @@ fun SettingsScreen(
                                 adjustments = parsedAdj.mapValues { it.value ?: 0 },
                                 beepIntervalSec = max(1.0, beep),
                                 missedIqamaGraceMinutes = max(1, grace),
+                                autoLocation = autoLocation,
                                 theme = selectedTheme,
                             ),
                         )

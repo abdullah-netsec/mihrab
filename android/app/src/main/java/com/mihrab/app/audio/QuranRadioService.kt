@@ -54,8 +54,28 @@ class QuranRadioService : Service() {
             ACTION_START -> {
                 val vol = intent.getIntExtra(EXTRA_VOLUME, _uiState.value.volume).coerceIn(0, 100)
                 val muted = intent.getBooleanExtra(EXTRA_MUTED, _uiState.value.muted)
-                startForegroundCompat(buildNotification("Connecting to Riyadh broadcast\u2026"))
-                startStreaming(vol, muted)
+                val url = intent.getStringExtra(EXTRA_STREAM_URL)?.takeIf { it.isNotBlank() } ?: currentStreamUrl
+                val stationName = intent.getStringExtra(EXTRA_STATION_NAME)?.takeIf { it.isNotBlank() } ?: currentStationName
+                currentStreamUrl = url
+                currentStationName = stationName
+                startForegroundCompat(buildNotification("Connecting to $stationName\u2026"))
+                startStreaming(vol, muted, url, stationName, forceRestart = false)
+            }
+            ACTION_SET_STATION -> {
+                val url = intent.getStringExtra(EXTRA_STREAM_URL)?.takeIf { it.isNotBlank() } ?: currentStreamUrl
+                val stationName = intent.getStringExtra(EXTRA_STATION_NAME)?.takeIf { it.isNotBlank() } ?: currentStationName
+                val urlChanged = url != currentStreamUrl
+                currentStreamUrl = url
+                currentStationName = stationName
+                if (_uiState.value.isActive && urlChanged) {
+                    startForegroundCompat(buildNotification("Connecting to $stationName\u2026"))
+                    startStreaming(_uiState.value.volume, _uiState.value.muted, url, stationName, forceRestart = true)
+                } else if (_uiState.value.status == RadioStatus.PLAYING) {
+                    _uiState.value = _uiState.value.copy(detail = stationName)
+                    updateNotification("Live \u00b7 $stationName")
+                } else if (!_uiState.value.isActive) {
+                    _uiState.value = _uiState.value.copy(detail = stationName)
+                }
             }
             ACTION_UPDATE_AUDIO -> {
                 val vol = intent.getIntExtra(EXTRA_VOLUME, _uiState.value.volume).coerceIn(0, 100)
@@ -89,20 +109,27 @@ class QuranRadioService : Service() {
         }
     }
 
-    private fun startStreaming(volume: Int, muted: Boolean) {
-        if (_uiState.value.isActive) {
+    private fun startStreaming(
+        volume: Int,
+        muted: Boolean,
+        targetUrl: String,
+        stationName: String,
+        forceRestart: Boolean,
+    ) {
+        if (!forceRestart && _uiState.value.isActive) {
             updateVolumeInternal(volume, muted)
             return
         }
         val sessionId = sessionCounter.incrementAndGet()
         streamJob?.cancel()
+        releasePlayer()
         _uiState.value = RadioUiState(
             status = RadioStatus.CONNECTING,
-            detail = "Connecting to Riyadh broadcast\u2026",
+            detail = "Connecting to $stationName\u2026",
             volume = volume,
             muted = muted,
         )
-        updateNotification("Connecting to Riyadh broadcast\u2026")
+        updateNotification("Connecting to $stationName\u2026")
 
         streamJob = serviceScope.launch {
             var everPlayed = false
@@ -110,7 +137,7 @@ class QuranRadioService : Service() {
             var retryIdx = 0
 
             while (isActive && sessionCounter.get() == sessionId) {
-                val resolvedUrl = resolveRedirectUrl(RIYADH_QURAN_RADIO_URL)
+                val resolvedUrl = resolveRedirectUrl(targetUrl)
                 if (!isActive || sessionCounter.get() != sessionId) return@launch
 
                 if (resolvedUrl == null) {
@@ -137,9 +164,9 @@ class QuranRadioService : Service() {
                     retryIdx = 0
                     _uiState.value = _uiState.value.copy(
                         status = RadioStatus.PLAYING,
-                        detail = RADIO_STATION_NAME,
+                        detail = stationName,
                     )
-                    updateNotification("Live \u00b7 $RADIO_STATION_NAME")
+                    updateNotification("Live \u00b7 $stationName")
                 }
 
                 if (!isActive || sessionCounter.get() != sessionId || sessionResult == SessionEnd.STOPPED) {
@@ -236,7 +263,7 @@ class QuranRadioService : Service() {
         releasePlayer()
         _uiState.value = _uiState.value.copy(
             status = RadioStatus.STOPPED,
-            detail = RADIO_STATION_NAME,
+            detail = currentStationName,
         )
     }
 
@@ -304,7 +331,7 @@ class QuranRadioService : Service() {
                 "Holy Quran Radio",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "Live Riyadh Holy Quran Radio playback controls"
+                description = "Live regional Holy Quran Radio playback controls"
                 setShowBadge(false)
             }
             mgr.createNotificationChannel(ch)
@@ -354,18 +381,55 @@ class QuranRadioService : Service() {
         const val ACTION_START = "com.mihrab.app.radio.START"
         const val ACTION_STOP = "com.mihrab.app.radio.STOP"
         const val ACTION_UPDATE_AUDIO = "com.mihrab.app.radio.UPDATE_AUDIO"
+        const val ACTION_SET_STATION = "com.mihrab.app.radio.SET_STATION"
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_MUTED = "muted"
+        const val EXTRA_STREAM_URL = "stream_url"
+        const val EXTRA_STATION_NAME = "station_name"
+
+        @Volatile
+        private var currentStreamUrl: String = RIYADH_QURAN_RADIO_URL
+
+        @Volatile
+        private var currentStationName: String = RADIO_STATION_NAME
 
         private val _uiState = MutableStateFlow(RadioUiState())
         val uiState: StateFlow<RadioUiState> = _uiState.asStateFlow()
 
-        fun start(context: Context, volume: Int, muted: Boolean) {
+        fun setStation(context: Context, streamUrl: String, stationName: String) {
+            val urlChanged = streamUrl != currentStreamUrl
+            currentStreamUrl = streamUrl
+            currentStationName = stationName
+            if (!_uiState.value.isActive) {
+                _uiState.value = _uiState.value.copy(detail = stationName)
+                return
+            }
+            if (urlChanged || _uiState.value.detail != stationName) {
+                val intent = Intent(context, QuranRadioService::class.java).apply {
+                    action = ACTION_SET_STATION
+                    putExtra(EXTRA_STREAM_URL, streamUrl)
+                    putExtra(EXTRA_STATION_NAME, stationName)
+                }
+                context.startService(intent)
+            }
+        }
+
+        fun start(
+            context: Context,
+            volume: Int,
+            muted: Boolean,
+            streamUrl: String = currentStreamUrl,
+            stationName: String = currentStationName,
+        ) {
+            currentStreamUrl = streamUrl
+            currentStationName = stationName
             _uiState.value = _uiState.value.copy(volume = volume.coerceIn(0, 100), muted = muted)
             val intent = Intent(context, QuranRadioService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_VOLUME, volume.coerceIn(0, 100))
                 putExtra(EXTRA_MUTED, muted)
+                putExtra(EXTRA_STREAM_URL, streamUrl)
+                putExtra(EXTRA_STATION_NAME, stationName)
             }
             ContextCompat.startForegroundService(context, intent)
         }
@@ -379,7 +443,7 @@ class QuranRadioService : Service() {
             } else {
                 _uiState.value = _uiState.value.copy(
                     status = RadioStatus.STOPPED,
-                    detail = RADIO_STATION_NAME,
+                    detail = currentStationName,
                 )
             }
         }

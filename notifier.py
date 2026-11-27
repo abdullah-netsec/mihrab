@@ -232,8 +232,18 @@ class BeepAlarmController:
     def is_beeping(self) -> bool:
         return self._thread is not None and self._thread.is_alive() and not self._stop_event.is_set()
 
-    def start(self, mode: str = "adhan", interval_sec: float = 3.0) -> None:
-        """Start (or escalate) repeating beeps for `mode` ('adhan', 'iqama', 'missed_iqama')."""
+    def set_quran_radio_url(self, quran_radio_url: Optional[str]) -> None:
+        """Update the live Quran Radio URL used when city Adhan matches the broadcast."""
+        with self._lock:
+            self._quran_radio_url = quran_radio_url
+
+    def start(
+        self,
+        mode: str = "adhan",
+        interval_sec: float = 3.0,
+        use_live_radio_for_adhan: bool = True,
+    ) -> None:
+        """Start (or escalate) repeating alerts for `mode` ('adhan', 'iqama', 'missed_iqama')."""
         with self._lock:
             if self.is_beeping and self._active_mode == mode:
                 return
@@ -243,7 +253,7 @@ class BeepAlarmController:
             stop_ev = self._stop_event
             self._thread = threading.Thread(
                 target=self._beep_loop,
-                args=(mode, max(1.0, float(interval_sec)), stop_ev),
+                args=(mode, max(1.0, float(interval_sec)), stop_ev, bool(use_live_radio_for_adhan)),
                 daemon=True,
             )
             self._thread.start()
@@ -281,12 +291,14 @@ class BeepAlarmController:
             winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
 
     def _play_live_quran_radio(self, stop_ev: threading.Event) -> bool:
-        """Stream live Riyadh Quran Radio (Saudi Quran Radio) until stopped."""
-        if not self._quran_radio_url:
+        """Stream live regional Quran Radio until stopped."""
+        with self._lock:
+            radio_url = self._quran_radio_url
+        if not radio_url:
             return False
 
         try:
-            stream_url = resolve_stream_url(self._quran_radio_url, timeout=8.0)
+            stream_url = resolve_stream_url(radio_url, timeout=8.0)
         except Exception:
             return False
 
@@ -362,9 +374,15 @@ class BeepAlarmController:
         except Exception:
             return False
 
-    def _beep_loop(self, mode: str, interval_sec: float, stop_ev: threading.Event) -> None:
+    def _beep_loop(
+        self,
+        mode: str,
+        interval_sec: float,
+        stop_ev: threading.Event,
+        use_live_radio_for_adhan: bool = True,
+    ) -> None:
         if mode == "adhan":
-            if self._play_live_quran_radio(stop_ev):
+            if use_live_radio_for_adhan and self._play_live_quran_radio(stop_ev):
                 return
             if self._play_adhan_audio(stop_ev):
                 return

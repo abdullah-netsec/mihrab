@@ -1,6 +1,7 @@
 package com.mihrab.app
 
 import com.mihrab.app.data.AlertStateManager
+import com.mihrab.app.data.BroadcastDirectory
 import com.mihrab.app.data.InMemoryKeyValueStore
 import com.mihrab.app.data.PrayerCalculator
 import com.mihrab.app.model.AlertKind
@@ -182,5 +183,34 @@ class PrayerCoreTest {
         assertEquals("Fajr", next!!.prayer)
         assertEquals("Adhan", next.kind)
         assertEquals(tomorrow, next.targetTime.toLocalDate())
+    }
+
+    @Test
+    fun broadcastDirectoryResolvesCityAndMethod() {
+        val riyadh = BroadcastDirectory.resolveStation("Riyadh", "Saudi Arabia")
+        assertEquals("riyadh", riyadh.key)
+        assertTrue(riyadh.supportsLiveAdhan)
+
+        val makkah = BroadcastDirectory.resolveStation("Makkah", "Saudi Arabia")
+        assertEquals("makkah", makkah.key)
+        assertTrue(makkah.supportsLiveAdhan)
+
+        val jeddah = BroadcastDirectory.resolveStation("Jeddah", "Saudi Arabia")
+        assertEquals("makkah", jeddah.key)
+        assertFalse(jeddah.supportsLiveAdhan)
+
+        val cairo = BroadcastDirectory.resolveStation("Cairo", "Egypt")
+        assertEquals("cairo", cairo.key)
+        assertTrue(cairo.supportsLiveAdhan)
+
+        val london = BroadcastDirectory.resolveStation("London", "United Kingdom")
+        assertEquals("makkah", london.key)
+        assertFalse(london.supportsLiveAdhan)
+
+        assertEquals("umm_al_qura", BroadcastDirectory.recommendedMethodForCountry("Saudi Arabia"))
+        assertEquals("egyptian", BroadcastDirectory.recommendedMethodForCountry("Egypt"))
+        assertEquals("dubai", BroadcastDirectory.recommendedMethodForCountry("UAE"))
+        assertEquals("isna", BroadcastDirectory.recommendedMethodForCountry("United States"))
+        assertEquals("mwl", BroadcastDirectory.recommendedMethodForCountry("United Kingdom"))
     }
 }

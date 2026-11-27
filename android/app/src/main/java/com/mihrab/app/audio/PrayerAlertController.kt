@@ -7,7 +7,7 @@ import android.media.AudioTrack
 import android.media.MediaPlayer
 import com.mihrab.app.R
 import com.mihrab.app.model.AlertKind
-import com.mihrab.app.model.RIYADH_QURAN_RADIO_URL
+import com.mihrab.app.model.BroadcastStation
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +38,10 @@ class PrayerAlertController(private val context: Context) {
     var adhanReusedRadio: Boolean = false
         private set
 
-    fun onAlertTriggered(kind: AlertKind, intervalSec: Double) {
+    fun onAlertTriggered(kind: AlertKind, intervalSec: Double, station: BroadcastStation) {
         val radioState = QuranRadioService.uiState.value
         if (kind == AlertKind.ADHAN) {
-            if (radioState.isAudible) {
+            if (station.supportsLiveAdhan && radioState.isAudible) {
                 adhanReusedRadio = true
                 stopSoundOnly()
                 return
@@ -51,7 +51,7 @@ class PrayerAlertController(private val context: Context) {
                 pausedForAlert = true
                 QuranRadioService.stop(appContext)
             }
-            startAdhanOrChime(intervalSec)
+            startAdhanOrChime(intervalSec, station)
             return
         }
 
@@ -63,12 +63,12 @@ class PrayerAlertController(private val context: Context) {
         startChimeLoop(kind, intervalSec)
     }
 
-    fun onAlertCleared(resumeVolume: Int, resumeMuted: Boolean): Boolean {
+    fun onAlertCleared(resumeVolume: Int, resumeMuted: Boolean, station: BroadcastStation): Boolean {
         stopSoundOnly()
         adhanReusedRadio = false
         if (pausedForAlert) {
             pausedForAlert = false
-            QuranRadioService.start(appContext, resumeVolume, resumeMuted)
+            QuranRadioService.start(appContext, resumeVolume, resumeMuted, station.url, station.name)
             return true
         }
         return false
@@ -94,11 +94,13 @@ class PrayerAlertController(private val context: Context) {
         releaseAudioTrack()
     }
 
-    private fun startAdhanOrChime(intervalSec: Double) {
+    private fun startAdhanOrChime(intervalSec: Double, station: BroadcastStation) {
         stopSoundOnly()
         alertJob = scope.launch {
-            val streamPlayed = tryPlayLiveStreamForAdhan()
-            if (streamPlayed || !isActive) return@launch
+            if (station.supportsLiveAdhan) {
+                val streamPlayed = tryPlayLiveStreamForAdhan(station.url)
+                if (streamPlayed || !isActive) return@launch
+            }
             val rawPlayed = tryPlayLocalAdhanMp3()
             if (rawPlayed || !isActive) return@launch
             playRepeatingChimes(AlertKind.ADHAN, intervalSec)
@@ -112,8 +114,8 @@ class PrayerAlertController(private val context: Context) {
         }
     }
 
-    private suspend fun tryPlayLiveStreamForAdhan(): Boolean = withContext(Dispatchers.Main.immediate) {
-        val resolved = resolveUrl(RIYADH_QURAN_RADIO_URL) ?: return@withContext false
+    private suspend fun tryPlayLiveStreamForAdhan(streamUrl: String): Boolean = withContext(Dispatchers.Main.immediate) {
+        val resolved = resolveUrl(streamUrl) ?: return@withContext false
         val started = CompletableDeferred<Boolean>()
         val completed = CompletableDeferred<Unit>()
         val mp = MediaPlayer()

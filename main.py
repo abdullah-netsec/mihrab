@@ -53,6 +53,7 @@ DEFAULT_CONFIG = {
     "beep_interval_sec": 3.0,
     "missed_iqama_grace_minutes": 5,
     "always_on_top": True,
+    "auto_location": True,
     "theme": "misty_sage",
     "radio_volume": 75,
     "radio_muted": False,
@@ -78,6 +79,8 @@ def load_or_create_config() -> dict:
         cfg["country"] = detected["country"] or cfg["country"]
         cfg["lat"] = detected["lat"]
         cfg["lon"] = detected["lon"]
+        if detected.get("method"):
+            cfg["method"] = str(detected["method"])
     save_config(cfg)
     return cfg
 

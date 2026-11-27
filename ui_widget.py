@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -10,7 +11,13 @@ from typing import Callable, Dict, Optional
 
 from alert_state import ActiveAlert, AlertStateManager
 from notifier import BeepAlarmController, send_windows_toast
-from platform_utils import IS_MACOS, is_autostart_enabled, set_autostart, startup_label
+from platform_utils import (
+    IS_MACOS,
+    create_desktop_shortcut,
+    is_autostart_enabled,
+    set_autostart,
+    startup_label,
+)
 from prayer_times import (
     CALCULATION_METHODS,
     DISPLAY_NAMES,
@@ -19,6 +26,7 @@ from prayer_times import (
     PrayerScheduleManager,
     autodetect_location,
     geocode_city,
+    recommended_method_for_country,
 )
 from quran_radio import (
     RADIO_STATE_CONNECTING,
@@ -27,8 +35,10 @@ from quran_radio import (
     RADIO_STATE_RECONNECTING,
     RADIO_STATE_STOPPED,
     RADIO_STATION_NAME,
+    BroadcastStation,
     QuranRadioPlayer,
     RadioAlertCoordinator,
+    resolve_station_for_location,
 )
 from ui_theme import (
     DEFAULT_THEME,
@@ -602,6 +612,33 @@ class SettingsDialog(tk.Toplevel):
             radius=s(8),
         ).pack(side="left")
 
+        self.auto_location_var = tk.BooleanVar(value=bool(self.config_data.get("auto_location", True)))
+        auto_loc_row = tk.Frame(loc_card.body, bg=t["bg_surface"], cursor="hand2")
+        auto_loc_row.pack(fill="x", pady=(s(9), 0))
+        auto_loc_chk = CalmCheckbox(
+            auto_loc_row,
+            variable=self.auto_location_var,
+            size=s(18),
+            radius=s(5),
+            outer_bg=t["bg_surface"],
+            unchecked_bg=t["input_bg"],
+            border_color=t["border_accent"],
+            hover_border=t["accent_primary"],
+            checked_bg=t["accent_primary"],
+            check_fg=t["btn_primary_fg"],
+        )
+        auto_loc_chk.pack(side="left")
+        auto_loc_lbl = tk.Label(
+            auto_loc_row,
+            text="Use device location & regional broadcast automatically",
+            font=(self._fonts["body"], 9),
+            fg=t["fg_primary"],
+            bg=t["bg_surface"],
+            cursor="hand2",
+        )
+        auto_loc_lbl.pack(side="left", padx=(s(8), 0))
+        auto_loc_lbl.bind("<ButtonRelease-1>", lambda _e: auto_loc_chk.toggle())
+
         # 3. Calculation & Accuracy
         calc_card = self._make_card(left_col, "Calculation & Accuracy")
         calc_card.pack(fill="both", expand=True)
@@ -751,6 +788,24 @@ class SettingsDialog(tk.Toplevel):
             lbl.pack(side="left", padx=(s(7), 0))
             lbl.bind("<ButtonRelease-1>", lambda _e, box=c: box.toggle())
 
+        if not IS_MACOS:
+            shortcut_row = tk.Frame(ab, bg=t["bg_surface"])
+            shortcut_row.pack(fill="x", pady=(s(10), 0))
+            SoftButton(
+                shortcut_row,
+                text="Create Desktop Icon",
+                command=self._create_desktop_icon,
+                font=(self._fonts["body"], 8, "bold"),
+                outer_bg=t["bg_surface"],
+                bg=t["btn_bg"],
+                hover_bg=t["btn_hover"],
+                fg=t["btn_fg"],
+                border_color=t["border_subtle"],
+                padx=s(10),
+                pady=s(4),
+                radius=s(8),
+            ).pack(side="left")
+
         # 6. Test Reminders
         test_card = self._make_card(right_col, "Test Reminders", accent_key="fg_secondary")
         test_card.pack(fill="both", expand=True)
@@ -850,6 +905,7 @@ class SettingsDialog(tk.Toplevel):
         lat, lon, _ = res
         self.lat_var.set(f"{lat:.4f}")
         self.lon_var.set(f"{lon:.4f}")
+        self.auto_location_var.set(False)
 
     def _autodetect(self) -> None:
         res = autodetect_location()
@@ -860,6 +916,17 @@ class SettingsDialog(tk.Toplevel):
         self.country_var.set(str(res["country"]))
         self.lat_var.set(f"{res['lat']:.4f}")
         self.lon_var.set(f"{res['lon']:.4f}")
+        self.auto_location_var.set(True)
+        rec_method = str(res.get("method") or recommended_method_for_country(str(res.get("country", ""))))
+        if rec_method in self._method_keys:
+            self.method_combo.current(self._method_keys.index(rec_method))
+
+    def _create_desktop_icon(self) -> None:
+        ok, msg = create_desktop_shortcut(self.main_script)
+        if ok:
+            messagebox.showinfo("Desktop Icon Created", msg, parent=self)
+        else:
+            messagebox.showwarning("Shortcut Failed", msg, parent=self)
 
     def _save(self) -> None:
         try:
@@ -888,6 +955,7 @@ class SettingsDialog(tk.Toplevel):
                 "beep_interval_sec": beep_sec,
                 "missed_iqama_grace_minutes": grace,
                 "always_on_top": self.topmost_var.get(),
+                "auto_location": self.auto_location_var.get(),
                 "theme": self.selected_theme_var.get(),
             }
         )
@@ -914,12 +982,21 @@ class PrayerWidgetApp:
         self.schedule_mgr = schedule_mgr
         self.state_mgr = state_mgr
         self.main_script = main_script
-        self.beeper = BeepAlarmController()
         self._closing = False
+
+        self._station: BroadcastStation = resolve_station_for_location(
+            str(self.config.get("city", "")),
+            str(self.config.get("country", "")),
+        )
+        self.beeper = BeepAlarmController(
+            quran_radio_url=self._station.url if self._station.supports_live_adhan else None,
+        )
 
         init_vol = int(self.config.get("radio_volume", 75))
         init_muted = bool(self.config.get("radio_muted", False))
         self.radio = QuranRadioPlayer(
+            stream_url=self._station.url,
+            station_name=self._station.name,
             volume=init_vol,
             muted=init_muted,
             on_state_change=self._on_radio_state_callback,
@@ -961,6 +1038,8 @@ class PrayerWidgetApp:
         self._apply_window_chrome_and_icons()
         self._position_top_right()
         self._tick()
+        if self.config.get("auto_location", True):
+            threading.Thread(target=self._refresh_device_location_async, daemon=True).start()
 
     def _s(self, px: int) -> int:
         return max(1, round(px * self._scale))
@@ -1658,7 +1737,7 @@ class PrayerWidgetApp:
             sub_txt, sub_fg = "Paused during prayer reminder", t["fg_secondary"]
         else:
             pill_txt, pill_bg, pill_fg = "Ready", t["pill_muted_bg"], t["fg_muted"]
-            sub_txt, sub_fg = RADIO_STATION_NAME, t["fg_secondary"]
+            sub_txt, sub_fg = self.radio.station_name, t["fg_secondary"]
 
         self.radio_status_pill.set_state(pill_txt, card_bg, pill_bg, pill_fg)
         self.radio_sub_lbl.configure(text=sub_txt, fg=sub_fg, bg=card_bg)
@@ -1797,9 +1876,18 @@ class PrayerWidgetApp:
     def _trigger_alert_ui_and_sound(self, alert: ActiveAlert, send_toast: bool = True) -> None:
         self._active_alert = alert
         interval = float(self.config.get("beep_interval_sec", 3.0))
-        should_beep = self.radio_coordinator.on_alert_triggered(alert.kind, self.radio)
+        live_adhan = self._station.supports_live_adhan
+        should_beep = self.radio_coordinator.on_alert_triggered(
+            alert.kind,
+            self.radio,
+            live_adhan_matches_city=live_adhan,
+        )
         if should_beep:
-            self.beeper.start(mode=alert.kind, interval_sec=interval)
+            self.beeper.start(
+                mode=alert.kind,
+                interval_sec=interval,
+                use_live_radio_for_adhan=live_adhan,
+            )
         else:
             self.beeper.stop()
 
@@ -1987,6 +2075,64 @@ class PrayerWidgetApp:
             on_test=self._trigger_test_alert,
         )
 
+    def _sync_location_broadcast(self) -> None:
+        self._station = resolve_station_for_location(
+            str(self.config.get("city", "")),
+            str(self.config.get("country", "")),
+        )
+        self.radio.set_station(self._station.url, self._station.name)
+        self.beeper.set_quran_radio_url(
+            self._station.url if self._station.supports_live_adhan else None
+        )
+        self._refresh_radio_ui()
+
+    def _refresh_device_location_async(self) -> None:
+        detected = autodetect_location(timeout=4.5)
+        if detected is None or self._closing:
+            return
+        try:
+            self.root.after(0, lambda d=detected: self._apply_detected_location(d))
+        except tk.TclError:
+            pass
+
+    def _apply_detected_location(self, detected: dict) -> None:
+        if self._closing or not self.config.get("auto_location", True):
+            return
+        new_city = str(detected.get("city") or self.config.get("city", "Riyadh"))
+        new_country = str(detected.get("country") or self.config.get("country", ""))
+        new_lat = float(detected.get("lat", self.config.get("lat", 24.7136)))
+        new_lon = float(detected.get("lon", self.config.get("lon", 46.6753)))
+        old_lat = float(self.config.get("lat", 0.0))
+        old_lon = float(self.config.get("lon", 0.0))
+
+        moved = abs(new_lat - old_lat) > 0.1 or abs(new_lon - old_lon) > 0.1
+        city_changed = (
+            new_city.strip().lower() != str(self.config.get("city", "")).strip().lower()
+            or new_country.strip().lower() != str(self.config.get("country", "")).strip().lower()
+        )
+        if not moved and not city_changed:
+            return
+
+        new_method = str(
+            detected.get("method") or recommended_method_for_country(new_country)
+        )
+        self.config.update(
+            {
+                "city": new_city,
+                "country": new_country,
+                "lat": new_lat,
+                "lon": new_lon,
+                "method": new_method,
+            }
+        )
+        self.save_config_cb(self.config)
+        self.schedule_mgr.clear_cache()
+        self._load_today_schedule(boot=False)
+        self._sync_location_broadcast()
+        now = dt.datetime.now().astimezone()
+        self._update_countdown_banner(now)
+        self._refresh_row_statuses(now)
+
     def _apply_new_config(self, new_cfg: dict) -> None:
         self.config = new_cfg
         self.save_config_cb(new_cfg)
@@ -1994,6 +2140,7 @@ class PrayerWidgetApp:
         self.pin_lbl.config(text=self._pin_text())
         self.schedule_mgr.clear_cache()
         self._load_today_schedule(boot=False)
+        self._sync_location_broadcast()
         new_theme = str(new_cfg.get("theme", self._theme_key))
         if new_theme != self._theme_key:
             self._apply_theme(new_theme, persist=False)

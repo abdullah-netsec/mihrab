@@ -37,11 +37,17 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -p "test_*.py" -v
 
-      - name: Build Windows executable & zip
+      - name: Build Windows installer, executable & zip
         shell: pwsh
         run: |
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe') -and -not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
           $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "${{ inputs.version || 'v1.0.0' }}" }
           python scripts/build_desktop.py --version $ver
+          if (-not (Test-Path "release/Mihrab-$ver-windows-x64-setup.exe")) {
+            throw "Expected Windows installer release/Mihrab-$ver-windows-x64-setup.exe was not built"
+          }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -238,7 +244,7 @@ jobs:
             A calm, lightweight prayer times, Iqama check-in, and live Holy Quran Radio companion for **Windows**, **macOS**, **Linux**, and **Android**.
 
             ### Downloads
-            - **Windows (x64)**: Download `Mihrab-${{ github.ref_name }}-windows-x64.exe` (standalone executable) or `.zip`
+            - **Windows (x64)**: Download `Mihrab-${{ github.ref_name }}-windows-x64-setup.exe` (**Installer with Desktop & Start Menu icon — recommended**), or portable `Mihrab-${{ github.ref_name }}-windows-x64.exe` / `.zip`
             - **macOS (Apple Silicon)**: Download `Mihrab-${{ github.ref_name }}-macos-arm64.dmg` (drag `Mihrab.app` to Applications; right-click → Open on first launch if Gatekeeper prompts for unsigned apps) or `.zip`
-            - **Linux (x86_64)**: Download `Mihrab-${{ github.ref_name }}-linux-x86_64.AppImage` (`chmod +x` and run) or `.tar.gz` (includes `install.sh` + desktop entry; install `mpv` or `ffmpeg` for audio streaming/Adhan playback)
+            - **Linux (x86_64)**: Download `Mihrab-${{ github.ref_name }}-linux-x86_64.AppImage` (`chmod +x` and run) or `.tar.gz` (includes `install.sh` + desktop icon/entry; install `mpv` or `ffmpeg` for audio streaming/Adhan playback)
             - **Android (APK)**: Download `Mihrab-${{ github.ref_name }}-android.apk` and install on Android 8.0+ (enable "Install unknown apps" when prompted)
