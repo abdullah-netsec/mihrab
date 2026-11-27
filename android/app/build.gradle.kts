@@ -7,12 +7,12 @@ plugins {
 val appVersionName = (project.findProperty("versionName") as String?)
     ?.trim()
     ?.removePrefix("v")
-    ?.ifEmpty { "1.0.0" }
-    ?: "1.0.0"
+    ?.ifEmpty { "1.0.1" }
+    ?: "1.0.1"
 
 val appVersionCode = (project.findProperty("versionCode") as String?)
     ?.toIntOrNull()
-    ?: 1
+    ?: 2
 
 android {
     namespace = "com.mihrab.app"

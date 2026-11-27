@@ -9,6 +9,7 @@ import com.mihrab.app.model.MihrabConfig
 import com.mihrab.app.model.NextEvent
 import com.mihrab.app.model.PRAYER_NAMES
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -144,5 +145,42 @@ class PrayerCoreTest {
         )
         assertEquals(0.5f, pPre, 0.002f)
         assertEquals(1f, AlertStateManager.computeIntervalProgress(sched, bootNow, null), 0.001f)
+    }
+
+    @Test
+    fun prematureCheckInRejectedAndNextEventRollsOverToTomorrowFajr() {
+        val today = LocalDate.of(2026, 11, 27)
+        val tomorrow = LocalDate.of(2026, 11, 28)
+        val todaySched = makeSchedule(today)
+        val tomorrowSched = makeSchedule(tomorrow)
+
+        val store = InMemoryKeyValueStore()
+        val sm = AlertStateManager(store)
+        sm.ensureDate(today)
+
+        assertFalse(sm.checkIn("Fajr", AlertKind.ADHAN))
+        assertFalse(sm.checkIn("Fajr", AlertKind.IQAMA))
+        assertFalse(sm.checkIn("Fajr", AlertKind.MISSED_IQAMA))
+        assertEquals("Upcoming", sm.getPrayerStatusLabel("Fajr"))
+
+        // Simulate stale manually-checked state persisted for a boot-expired prayer
+        val evening = ZonedDateTime.of(2026, 11, 27, 20, 40, 0, 0, riyadhZone)
+        sm.markExpiredPastPrayersOnBoot(todaySched, evening, 5)
+        sm.prayers.getValue("Fajr").apply {
+            adhanCheckedIn = true
+            iqamaCheckedIn = true
+            missedIqamaAck = true
+        }
+        sm.save()
+
+        val reloaded = AlertStateManager(store)
+        assertEquals("Passed", reloaded.getPrayerStatusLabel("Fajr"))
+        assertFalse(reloaded.prayers.getValue("Fajr").iqamaCheckedIn)
+
+        val next = AlertStateManager.findNextEvent(todaySched, evening, tomorrowSched)
+        assertNotNull(next)
+        assertEquals("Fajr", next!!.prayer)
+        assertEquals("Adhan", next.kind)
+        assertEquals(tomorrow, next.targetTime.toLocalDate())
     }
 }

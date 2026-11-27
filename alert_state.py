@@ -53,6 +53,28 @@ class AlertStateManager:
             except (json.JSONDecodeError, OSError):
                 self.date_str = ""
                 self.prayers = {}
+        self._sanitize_untriggered_expired()
+
+    def _sanitize_untriggered_expired(self) -> None:
+        sanitized = False
+        for st in self.prayers.values():
+            if (
+                st.get("expired_on_boot")
+                and not st.get("adhan_triggered")
+                and not st.get("iqama_triggered")
+                and not st.get("missed_iqama_triggered")
+                and (
+                    st.get("adhan_checked_in")
+                    or st.get("iqama_checked_in")
+                    or st.get("missed_iqama_ack")
+                )
+            ):
+                st["adhan_checked_in"] = False
+                st["iqama_checked_in"] = False
+                st["missed_iqama_ack"] = False
+                sanitized = True
+        if sanitized:
+            self.save()
 
     def save(self) -> None:
         try:
@@ -160,31 +182,29 @@ class AlertStateManager:
                 return ActiveAlert(name, "adhan", schedule.adhan[name])
         return None
 
-    def check_in(self, prayer: str, kind: str) -> None:
-        """Mark an alert as seen/checked in by the user."""
+    def check_in(self, prayer: str, kind: str) -> bool:
+        """Mark an alert as seen/checked in only if that alert phase has triggered."""
         if prayer not in self.prayers:
-            return
+            return False
         st = self.prayers[prayer]
         if kind == "adhan":
+            if not st.get("adhan_triggered"):
+                return False
             st["adhan_checked_in"] = True
         elif kind == "iqama":
+            if not st.get("iqama_triggered"):
+                return False
             st["adhan_checked_in"] = True
             st["iqama_checked_in"] = True
         elif kind == "missed_iqama":
+            if not st.get("missed_iqama_triggered"):
+                return False
             st["adhan_checked_in"] = True
             st["missed_iqama_ack"] = True
+        else:
+            return False
         self.save()
-
-    def toggle_manual_checkin(self, prayer: str, checked: bool) -> None:
-        """Allow toggling check-in directly from the widget's prayer row."""
-        if prayer not in self.prayers:
-            return
-        st = self.prayers[prayer]
-        st["adhan_checked_in"] = checked
-        st["iqama_checked_in"] = checked
-        if checked:
-            st["missed_iqama_ack"] = True
-        self.save()
+        return True
 
     def get_prayer_status_label(self, prayer: str) -> str:
         """Return short UI status for a prayer row."""

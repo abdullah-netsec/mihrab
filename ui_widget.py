@@ -947,13 +947,13 @@ class PrayerWidgetApp:
         self._settings_dlg: Optional[SettingsDialog] = None
         self._active_alert: Optional[ActiveAlert] = None
         self._current_schedule: Optional[DayPrayerSchedule] = None
+        self._tomorrow_schedule: Optional[DayPrayerSchedule] = None
         self._inline_visible = False
 
         self._header_emblem_photo = None
         self._window_icon_photo = None
 
         self.row_widgets: Dict[str, dict] = {}
-        self.check_vars: Dict[str, tk.BooleanVar] = {}
         self._row_dividers: list[tk.Frame] = []
 
         self._build_ui()
@@ -1233,8 +1233,8 @@ class PrayerWidgetApp:
 
         self.inline_ack_btn = SoftButton(
             self.inline_alert_card.body,
-            text="Check In",
-            command=self._ack_active_from_inline,
+            text="Open Popup",
+            command=self._open_active_popup,
             font=(f_body, 8, "bold"),
             outer_bg=t["alert_adhan_bg"],
             bg=t["btn_primary_bg"],
@@ -1260,12 +1260,11 @@ class PrayerWidgetApp:
 
         table = self.schedule_card.body
         col_specs = [
-            (0, s(6)),   # left accent strip
-            (1, s(74)),  # prayer name
-            (2, s(72)),  # adhan
-            (3, s(72)),  # iqama
-            (4, s(44)),  # seen checkbox
-            (5, s(88)),  # status pill
+            (0, s(8)),   # left accent strip
+            (1, s(92)),  # prayer name
+            (2, s(82)),  # adhan
+            (3, s(82)),  # iqama
+            (4, s(96)),  # status pill
         ]
 
         self.table_header = tk.Frame(table, bg=t["bg_surface"], padx=s(4), pady=s(2))
@@ -1278,8 +1277,7 @@ class PrayerWidgetApp:
             ("Prayer", 1, "w"),
             ("Adhan", 2, ""),
             ("Iqama", 3, ""),
-            ("Seen", 4, ""),
-            ("Status", 5, ""),
+            ("Status", 4, ""),
         ]
         for h_text, col, anchor in hdr_defs:
             lbl = tk.Label(
@@ -1334,63 +1332,32 @@ class PrayerWidgetApp:
             )
             lbl_iqama.grid(row=0, column=3)
 
-            chk_widget: Optional[CalmCheckbox] = None
-            dash_lbl: Optional[tk.Label] = None
-            pill_widget: Optional[StatusPill] = None
-
             if is_prayer:
-                var = tk.BooleanVar(value=False)
-                self.check_vars[name] = var
-                chk_widget = CalmCheckbox(
-                    row_frame,
-                    variable=var,
-                    command=lambda p=name: self._on_row_checkbox(p),
-                    size=s(18),
-                    radius=s(5),
-                    outer_bg=t["bg_surface"],
-                    unchecked_bg=t["bg_surface"],
-                    border_color=t["border_accent"],
-                    hover_border=t["accent_primary"],
-                    checked_bg=t["accent_primary"],
-                    check_fg=t["btn_primary_fg"],
-                )
-                chk_widget.grid(row=0, column=4)
-
                 pill_widget = StatusPill(
                     row_frame,
                     font=(f_body, 8, "bold"),
                     outer_bg=t["bg_surface"],
                     pill_bg=t["pill_muted_bg"],
                     fg=t["fg_secondary"],
-                    min_width=s(80),
+                    min_width=s(84),
                     height=s(22),
                     radius=s(11),
-                    padx=s(9),
+                    padx=s(10),
                 )
-                pill_widget.grid(row=0, column=5, sticky="e")
             else:
-                dash_lbl = tk.Label(
-                    row_frame,
-                    text="·",
-                    font=(f_body, 10),
-                    fg=t["fg_muted"],
-                    bg=t["bg_surface"],
-                )
-                dash_lbl.grid(row=0, column=4)
-
                 pill_widget = StatusPill(
                     row_frame,
                     font=(f_body, 8),
                     outer_bg=t["bg_surface"],
                     pill_bg=t["pill_muted_bg"],
                     fg=t["fg_muted"],
-                    min_width=s(80),
+                    min_width=s(84),
                     height=s(22),
                     radius=s(11),
-                    padx=s(9),
+                    padx=s(10),
                 )
                 pill_widget.set_state("Sunrise", t["bg_surface"], t["pill_muted_bg"], t["fg_muted"])
-                pill_widget.grid(row=0, column=5, sticky="e")
+            pill_widget.grid(row=0, column=4, sticky="e")
 
             self.row_widgets[name] = {
                 "frame": row_frame,
@@ -1398,8 +1365,6 @@ class PrayerWidgetApp:
                 "name": lbl_name,
                 "adhan": lbl_adhan,
                 "iqama": lbl_iqama,
-                "chk": chk_widget,
-                "dash": dash_lbl,
                 "pill": pill_widget,
                 "is_prayer": is_prayer,
             }
@@ -1736,6 +1701,7 @@ class PrayerWidgetApp:
     def _load_today_schedule(self, boot: bool = False) -> None:
         now = dt.datetime.now().astimezone()
         self._current_schedule = self.schedule_mgr.get_schedule(now.date(), self.config)
+        self._tomorrow_schedule = self.schedule_mgr.get_schedule(now.date() + dt.timedelta(days=1), self.config)
         self.state_mgr.ensure_date(now.date())
         if boot:
             grace = int(self.config.get("missed_iqama_grace_minutes", 5))
@@ -1768,16 +1734,22 @@ class PrayerWidgetApp:
                 self.hijri_lbl.pack_forget()
         self._resize_to_fit()
 
-    def _on_row_checkbox(self, prayer: str) -> None:
-        checked = self.check_vars[prayer].get()
-        self.state_mgr.toggle_manual_checkin(prayer, checked)
-        if checked and self._active_alert and self._active_alert.prayer == prayer:
-            self._clear_active_alert()
-        self._refresh_row_statuses(dt.datetime.now().astimezone())
-
-    def _ack_active_from_inline(self) -> None:
-        if self._active_alert is not None:
-            self._handle_checkin(self._active_alert)
+    def _open_active_popup(self) -> None:
+        if self._active_alert is None:
+            return
+        if self._popup is not None and self._popup.winfo_exists():
+            self._popup.deiconify()
+            self._popup.lift()
+            self._popup.focus_force()
+            return
+        self._popup = CheckInPopup(
+            self.root,
+            self._active_alert,
+            self._handle_checkin,
+            theme=self._theme,
+            scale=self._scale,
+            fonts=self._fonts,
+        )
 
     def _handle_checkin(self, alert: ActiveAlert) -> None:
         if not alert.is_test:
@@ -1876,10 +1848,11 @@ class PrayerWidgetApp:
         next_event = self._find_next_event(sched, now)
         next_prayer = next_event[0] if next_event else None
         next_kind = next_event[1] if next_event else "Adhan"
+        next_target_date = next_event[2].date() if next_event else None
 
         for name in DISPLAY_NAMES:
             w = self.row_widgets[name]
-            is_next = name == next_prayer
+            is_next = (name == next_prayer) and (next_target_date == sched.date)
             row_bg = t["bg_active_row"] if is_next else t["bg_surface"]
 
             w["frame"].configure(bg=row_bg)
@@ -1895,24 +1868,6 @@ class PrayerWidgetApp:
 
             if w["is_prayer"]:
                 status_text = self.state_mgr.get_prayer_status_label(name)
-                st = self.state_mgr.prayers.get(name, {})
-                is_checked = bool(
-                    st.get("iqama_checked_in")
-                    or (st.get("adhan_checked_in") and not st.get("iqama_triggered"))
-                )
-                if self.check_vars[name].get() != is_checked:
-                    self.check_vars[name].set(is_checked)
-
-                if w["chk"] is not None:
-                    w["chk"].set_colors(
-                        row_bg,
-                        row_bg,
-                        t["border_accent"],
-                        t["accent_primary"],
-                        t["accent_primary"],
-                        t["btn_primary_fg"],
-                    )
-
                 is_passed = status_text in ("Passed", "Checked", "Missed (Ack)")
                 w["name"].configure(fg=t["fg_secondary"] if is_passed and not is_next else t["fg_primary"])
                 w["adhan"].configure(fg=t["fg_muted"] if is_passed and not is_next else t["fg_primary"])
@@ -1929,8 +1884,6 @@ class PrayerWidgetApp:
                 w["name"].configure(fg=t["fg_muted"])
                 w["adhan"].configure(fg=t["fg_muted"])
                 w["iqama"].configure(fg=t["fg_muted"])
-                if w["dash"] is not None:
-                    w["dash"].configure(bg=row_bg, fg=t["fg_muted"])
                 if w["pill"] is not None:
                     w["pill"].set_state(
                         "Passed" if sunrise_passed else "Dawn",
@@ -1947,6 +1900,10 @@ class PrayerWidgetApp:
             if sched.iqama[name] > now:
                 events.append((sched.iqama[name], name, "Iqama"))
         if not events:
+            if self._tomorrow_schedule is not None:
+                tom_fajr = self._tomorrow_schedule.adhan.get("Fajr")
+                if tom_fajr is not None and tom_fajr > now:
+                    return "Fajr", "Adhan", tom_fajr
             return None
         events.sort(key=lambda item: item[0])
         target_dt, prayer, kind = events[0]
@@ -1965,10 +1922,14 @@ class PrayerWidgetApp:
             diff = max(0, int((target_dt - now).total_seconds()))
             hrs, rem = divmod(diff, 3600)
             mins, secs = divmod(rem, 60)
+            is_tomorrow = target_dt.date() > now.date()
             accent = t["accent_warm"] if kind == "Iqama" else t["accent_primary"]
-            badge_text = "Iqama Upcoming" if kind == "Iqama" else "Next Prayer"
+            badge_text = "Iqama Upcoming" if kind == "Iqama" else ("Fajr Tomorrow" if is_tomorrow else "Next Prayer")
+            time_str = target_dt.strftime("%I:%M %p").lstrip("0")
+            if is_tomorrow:
+                time_str = f"Tomorrow · {time_str}"
             self.next_badge_lbl.config(text=badge_text, fg=accent)
-            self.next_time_lbl.config(text=target_dt.strftime("%I:%M %p").lstrip("0"))
+            self.next_time_lbl.config(text=time_str)
             self.next_name_lbl.config(text=f"{p_name} {kind}")
             self.countdown_lbl.config(text=f"{hrs:02d}:{mins:02d}:{secs:02d}", fg=accent)
             self.progress_bar.set_progress(fraction, t["bg_elevated"], t["track_bg"], accent)

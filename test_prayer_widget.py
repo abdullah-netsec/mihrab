@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import json
 import queue
 import tempfile
 import threading
@@ -160,6 +161,34 @@ class TestAlertStateMachine(unittest.TestCase):
             self.assertEqual(newly, [])
             self.assertEqual(sm.get_prayer_status_label("Fajr"), "Passed")
 
+    def test_premature_checkin_ignored_and_boot_expired_sanitized(self) -> None:
+        d = dt.date(2026, 11, 27)
+        tz = dt.timezone(dt.timedelta(hours=3))
+        sched = self._make_schedule(d)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+            sm = AlertStateManager(state_path)
+            sm.ensure_date(d)
+            # Untriggered prayer cannot be checked in prematurely
+            self.assertFalse(sm.check_in("Fajr", "adhan"))
+            self.assertFalse(sm.check_in("Fajr", "iqama"))
+            self.assertFalse(sm.check_in("Fajr", "missed_iqama"))
+            self.assertEqual(sm.get_prayer_status_label("Fajr"), "Upcoming")
+
+            # Stale manually-checked state on expired_on_boot prayer is sanitized on load
+            sm.mark_expired_past_prayers_on_boot(sched, dt.datetime(2026, 11, 27, 19, 40, tzinfo=tz), grace_minutes=5)
+            raw = json.loads(state_path.read_text(encoding="utf-8"))
+            raw["prayers"]["Fajr"]["adhan_checked_in"] = True
+            raw["prayers"]["Fajr"]["iqama_checked_in"] = True
+            raw["prayers"]["Fajr"]["missed_iqama_ack"] = True
+            state_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+            reloaded = AlertStateManager(state_path)
+            self.assertEqual(reloaded.get_prayer_status_label("Fajr"), "Passed")
+            self.assertFalse(reloaded.prayers["Fajr"]["iqama_checked_in"])
+            self.assertFalse(reloaded.prayers["Fajr"]["missed_iqama_ack"])
+
 
 class TestThemeAndProgress(unittest.TestCase):
     def test_themes_complete_and_wcag_aa_contrast(self) -> None:
@@ -227,6 +256,16 @@ class TestThemeAndProgress(unittest.TestCase):
         )
         self.assertGreater(p_mid, 0.4)
         self.assertLess(p_mid, 0.6)
+
+        # Post-Isha counting down to tomorrow's Fajr Adhan
+        tomorrow_fajr = dt.datetime(2026, 11, 28, 5, 5, tzinfo=tz)
+        p_overnight = compute_interval_progress(
+            sched,
+            dt.datetime(2026, 11, 27, 21, 0, tzinfo=tz),
+            ("Fajr", "Adhan", tomorrow_fajr),
+        )
+        self.assertGreater(p_overnight, 0.1)
+        self.assertLess(p_overnight, 0.4)
 
         # Post-Isha (next_event is None) -> 1.0
         self.assertEqual(

@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
     private var config by mutableStateOf(MihrabConfig())
     private var now by mutableStateOf(ZonedDateTime.now())
     private var schedule by mutableStateOf<DayPrayerSchedule?>(null)
+    private var tomorrowSchedule by mutableStateOf<DayPrayerSchedule?>(null)
     private var activeAlert by mutableStateOf<ActiveAlert?>(null)
     private var showCheckInModal by mutableStateOf(false)
     private var showSettings by mutableStateOf(false)
@@ -125,6 +126,7 @@ class MainActivity : ComponentActivity() {
                         config = config,
                         now = now,
                         schedule = schedule,
+                        tomorrowSchedule = tomorrowSchedule,
                         stateManager = stateManager,
                         stateVersion = stateVersion,
                         activeAlert = activeAlert,
@@ -144,17 +146,8 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         onCheckIn = { alert -> handleCheckIn(alert) },
+                        onOpenCheckInPopup = { showCheckInModal = true },
                         onDismissModalOnly = { showCheckInModal = false },
-                        onTogglePrayerCheck = { prayer, checked ->
-                            stateManager.toggleManualCheckIn(prayer, checked)
-                            stateVersion++
-                            if (checked && activeAlert?.prayer == prayer) {
-                                clearActiveAlert()
-                            }
-                            schedule?.let {
-                                PrayerAlarmScheduler.scheduleDay(this, it, config, stateManager, ZonedDateTime.now())
-                            }
-                        },
                         onToggleRadio = {
                             val currentlyActive = QuranRadioService.uiState.value.isActive
                             if (currentlyActive) {
@@ -230,8 +223,11 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun loadSchedule(boot: Boolean, forceRefresh: Boolean) {
         val currentNow = ZonedDateTime.now(ZoneId.systemDefault())
-        val loaded = repository.getSchedule(currentNow.toLocalDate(), config, ZoneId.systemDefault(), forceRefresh)
+        val today = currentNow.toLocalDate()
+        val loaded = repository.getSchedule(today, config, ZoneId.systemDefault(), forceRefresh)
+        val loadedTomorrow = repository.getSchedule(today.plusDays(1), config, ZoneId.systemDefault(), forceRefresh)
         schedule = loaded
+        tomorrowSchedule = loadedTomorrow
         stateManager.ensureDate(loaded.date)
         if (boot) {
             stateManager.markExpiredPastPrayersOnBoot(loaded, currentNow, config.missedIqamaGraceMinutes)

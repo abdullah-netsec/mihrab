@@ -41,6 +41,10 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,6 +103,7 @@ fun MainScreen(
     config: MihrabConfig,
     now: ZonedDateTime,
     schedule: DayPrayerSchedule?,
+    tomorrowSchedule: DayPrayerSchedule?,
     stateManager: AlertStateManager,
     stateVersion: Int,
     activeAlert: ActiveAlert?,
@@ -108,14 +113,14 @@ fun MainScreen(
     onOpenSettings: () -> Unit,
     onRefreshSchedule: () -> Unit,
     onCheckIn: (ActiveAlert) -> Unit,
+    onOpenCheckInPopup: () -> Unit,
     onDismissModalOnly: () -> Unit,
-    onTogglePrayerCheck: (String, Boolean) -> Unit,
     onToggleRadio: () -> Unit,
     onToggleRadioMute: () -> Unit,
     onRadioVolumeChange: (Int) -> Unit,
 ) {
     val p = LocalMihrabPalette.current
-    val nextEvent = schedule?.let { AlertStateManager.findNextEvent(it, now) }
+    val nextEvent = schedule?.let { AlertStateManager.findNextEvent(it, now, tomorrowSchedule) }
     val progress = schedule?.let { AlertStateManager.computeIntervalProgress(it, now, nextEvent) } ?: 0f
 
     // Force recomposition when stateVersion updates
@@ -157,7 +162,7 @@ fun MainScreen(
                 InlineAlertBanner(
                     palette = p,
                     alert = activeAlert,
-                    onCheckIn = { onCheckIn(activeAlert) },
+                    onOpenPopup = onOpenCheckInPopup,
                 )
             }
 
@@ -169,7 +174,6 @@ fun MainScreen(
                     nextEvent = nextEvent,
                     stateManager = stateManager,
                     stateVersion = currentVersion,
-                    onTogglePrayerCheck = onTogglePrayerCheck,
                 )
             }
 
@@ -337,6 +341,7 @@ private fun HeroCountdownCard(
     progress: Float,
 ) {
     val isIqama = nextEvent?.kind == "Iqama"
+    val isTomorrow = nextEvent != null && nextEvent.targetTime.toLocalDate().isAfter(now.toLocalDate())
     val accent = if (isIqama) palette.accentWarm else palette.accentPrimary
 
     Surface(
@@ -355,6 +360,7 @@ private fun HeroCountdownCard(
                     text = when {
                         nextEvent == null -> "Restful Evening"
                         isIqama -> "Iqama Upcoming"
+                        isTomorrow -> "Fajr Tomorrow"
                         else -> "Next Prayer"
                     },
                     color = accent,
@@ -362,8 +368,9 @@ private fun HeroCountdownCard(
                     fontWeight = FontWeight.Bold,
                 )
                 if (nextEvent != null) {
+                    val formattedTime = nextEvent.targetTime.format(ROW_TIME_FMT)
                     Text(
-                        text = nextEvent.targetTime.format(ROW_TIME_FMT),
+                        text = if (isTomorrow) "Tomorrow \u00b7 $formattedTime" else formattedTime,
                         color = palette.fgSecondary,
                         fontSize = 13.sp,
                     )
@@ -428,7 +435,7 @@ private fun HeroCountdownCard(
 private fun InlineAlertBanner(
     palette: MihrabPalette,
     alert: ActiveAlert,
-    onCheckIn: () -> Unit,
+    onOpenPopup: () -> Unit,
 ) {
     val (bg, border, label) = when (alert.kind) {
         AlertKind.MISSED_IQAMA -> Triple(
@@ -467,7 +474,7 @@ private fun InlineAlertBanner(
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
             )
             Button(
-                onClick = onCheckIn,
+                onClick = onOpenPopup,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.btnPrimaryBg,
                     contentColor = palette.btnPrimaryFg,
@@ -475,7 +482,7 @@ private fun InlineAlertBanner(
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             ) {
-                Text("Check In", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Open Popup", fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -489,7 +496,6 @@ private fun PrayerScheduleCard(
     nextEvent: NextEvent?,
     stateManager: AlertStateManager,
     @Suppress("UNUSED_PARAMETER") stateVersion: Int,
-    onTogglePrayerCheck: (String, Boolean) -> Unit,
 ) {
     Surface(
         color = palette.bgSurface,
@@ -502,18 +508,17 @@ private fun PrayerScheduleCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Prayer", color = palette.fgMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.2f))
+                Text("Prayer", color = palette.fgMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.25f))
                 Text("Adhan", color = palette.fgMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.1f))
                 Text("Iqama", color = palette.fgMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.1f))
-                Text("Status", color = palette.fgMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.05f))
-                Box(modifier = Modifier.width(28.dp))
+                Text("Status", color = palette.fgMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.1f))
             }
 
             HorizontalDivider(color = palette.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
 
             DISPLAY_NAMES.forEachIndexed { idx, name ->
                 val isPrayer = name != "Sunrise"
-                val isNext = nextEvent?.prayer == name
+                val isNext = nextEvent?.prayer == name && nextEvent.targetTime.toLocalDate() == schedule.date
                 val rowBg = if (isNext) palette.bgActiveRow else Color.Transparent
                 val barColor = when {
                     !isNext -> Color.Transparent
@@ -531,7 +536,6 @@ private fun PrayerScheduleCard(
                     if (passed) "Passed" else "Dawn"
                 }
 
-                val isChecked = isPrayer && stateManager.isRowChecked(name)
                 val isPassed = statusText in setOf("Passed", "Checked", "Ack")
 
                 val (pillBg, pillFg) = when (statusText) {
@@ -548,9 +552,6 @@ private fun PrayerScheduleCard(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(rowBg)
-                        .clickable(enabled = isPrayer) {
-                            onTogglePrayerCheck(name, !isChecked)
-                        }
                         .padding(horizontal = 6.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -571,7 +572,7 @@ private fun PrayerScheduleCard(
                         },
                         fontSize = 14.sp,
                         fontWeight = if (isNext) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.weight(1.2f),
+                        modifier = Modifier.weight(1.25f),
                     )
                     Text(
                         text = adhanText,
@@ -586,7 +587,7 @@ private fun PrayerScheduleCard(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1.1f),
                     )
-                    Box(modifier = Modifier.weight(1.05f)) {
+                    Box(modifier = Modifier.weight(1.1f)) {
                         Surface(
                             color = pillBg,
                             shape = RoundedCornerShape(9.dp),
@@ -598,21 +599,6 @@ private fun PrayerScheduleCard(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier.width(28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (isPrayer) {
-                            CalmCheckBox(
-                                checked = isChecked,
-                                palette = palette,
-                                onToggle = { onTogglePrayerCheck(name, !isChecked) },
-                            )
-                        } else {
-                            Text("\u2014", color = palette.fgMuted, fontSize = 12.sp)
                         }
                     }
                 }
@@ -802,24 +788,29 @@ private fun CheckInAlertDialog(
 ) {
     val timeStr = alert.eventTime.format(ROW_TIME_FMT)
     val prefix = if (alert.isTest) "Test \u00b7 " else ""
-    val (accent, eyebrow, heading, body) = when (alert.kind) {
-        AlertKind.MISSED_IQAMA -> Quad(
+    var confirmed by remember(alert) { mutableStateOf(false) }
+
+    val (accent, eyebrow, heading, body, checkLabel) = when (alert.kind) {
+        AlertKind.MISSED_IQAMA -> Penta(
             palette.alertMissedAccent,
             "${prefix}Missed Iqama",
             "${alert.prayer} Iqama Missed",
-            "${alert.prayer} Iqama ($timeStr) has passed.\nPlease pray when able and acknowledge below.",
+            "${alert.prayer} Iqama ($timeStr) has passed.\nPlease pray when able and confirm below.",
+            "Acknowledge ${alert.prayer} Missed Iqama",
         )
-        AlertKind.IQAMA -> Quad(
+        AlertKind.IQAMA -> Penta(
             palette.alertIqamaAccent,
             "${prefix}Iqama Reminder",
             "${alert.prayer} Iqama is Now",
-            "${alert.prayer} Iqama starts at $timeStr.\nCheck in below to silence the reminder chime.",
+            "${alert.prayer} Iqama starts at $timeStr.\nConfirm in the popup below to silence the chime.",
+            "I saw ${alert.prayer} Iqama \u2014 Check In",
         )
-        AlertKind.ADHAN -> Quad(
+        AlertKind.ADHAN -> Penta(
             palette.alertAdhanAccent,
             "${prefix}Adhan Reminder",
             "Time for ${alert.prayer} Prayer",
-            "${alert.prayer} Adhan is at $timeStr.\nCheck in below when you are ready to stop the Adhan alert.",
+            "${alert.prayer} Adhan is at $timeStr.\nConfirm in the popup below to stop the Adhan alert.",
+            "I saw ${alert.prayer} Adhan \u2014 Check In",
         )
     }
 
@@ -836,11 +827,40 @@ private fun CheckInAlertDialog(
             }
         },
         text = {
-            Text(body, color = palette.fgSecondary, fontSize = 14.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(body, color = palette.fgSecondary, fontSize = 14.sp)
+                Surface(
+                    color = palette.bgMain,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, accent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { confirmed = !confirmed },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        CalmCheckBox(
+                            checked = confirmed,
+                            palette = palette,
+                            onToggle = { confirmed = !confirmed },
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = checkLabel,
+                            color = palette.fgPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
         },
         confirmButton = {
             Button(
                 onClick = onCheckIn,
+                enabled = confirmed,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.btnPrimaryBg,
                     contentColor = palette.btnPrimaryFg,
@@ -857,4 +877,10 @@ private fun CheckInAlertDialog(
     )
 }
 
-private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+private data class Penta<A, B, C, D, E>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D,
+    val fifth: E,
+)

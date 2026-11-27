@@ -57,10 +57,30 @@ class AlertStateManager(private val store: KeyValueStore) {
                     PrayerCheckInState()
                 }
             }
+            sanitizeUntriggeredExpired()
         } catch (_: Exception) {
             dateStr = ""
             prayers.clear()
         }
+    }
+
+    private fun sanitizeUntriggeredExpired() {
+        var sanitized = false
+        for (st in prayers.values) {
+            if (
+                st.expiredOnBoot &&
+                !st.adhanTriggered &&
+                !st.iqamaTriggered &&
+                !st.missedIqamaTriggered &&
+                (st.adhanCheckedIn || st.iqamaCheckedIn || st.missedIqamaAck)
+            ) {
+                st.adhanCheckedIn = false
+                st.iqamaCheckedIn = false
+                st.missedIqamaAck = false
+                sanitized = true
+            }
+        }
+        if (sanitized) save()
     }
 
     fun save() {
@@ -181,35 +201,26 @@ class AlertStateManager(private val store: KeyValueStore) {
         return null
     }
 
-    fun checkIn(prayer: String, kind: AlertKind) {
-        val st = prayers[prayer] ?: return
+    fun checkIn(prayer: String, kind: AlertKind): Boolean {
+        val st = prayers[prayer] ?: return false
         when (kind) {
-            AlertKind.ADHAN -> st.adhanCheckedIn = true
+            AlertKind.ADHAN -> {
+                if (!st.adhanTriggered) return false
+                st.adhanCheckedIn = true
+            }
             AlertKind.IQAMA -> {
+                if (!st.iqamaTriggered) return false
                 st.adhanCheckedIn = true
                 st.iqamaCheckedIn = true
             }
             AlertKind.MISSED_IQAMA -> {
+                if (!st.missedIqamaTriggered) return false
                 st.adhanCheckedIn = true
                 st.missedIqamaAck = true
             }
         }
         save()
-    }
-
-    fun toggleManualCheckIn(prayer: String, checked: Boolean) {
-        val st = prayers[prayer] ?: return
-        st.adhanCheckedIn = checked
-        st.iqamaCheckedIn = checked
-        if (checked) {
-            st.missedIqamaAck = true
-        }
-        save()
-    }
-
-    fun isRowChecked(prayer: String): Boolean {
-        val st = prayers[prayer] ?: return false
-        return st.iqamaCheckedIn || (st.adhanCheckedIn && !st.iqamaTriggered)
+        return true
     }
 
     fun getPrayerStatusLabel(prayer: String): String {
@@ -227,7 +238,11 @@ class AlertStateManager(private val store: KeyValueStore) {
     }
 
     companion object {
-        fun findNextEvent(schedule: DayPrayerSchedule, now: ZonedDateTime): NextEvent? {
+        fun findNextEvent(
+            schedule: DayPrayerSchedule,
+            now: ZonedDateTime,
+            tomorrowSchedule: DayPrayerSchedule? = null,
+        ): NextEvent? {
             val events = mutableListOf<NextEvent>()
             for (name in PRAYER_NAMES) {
                 val adhanT = schedule.adhan[name]
@@ -239,7 +254,13 @@ class AlertStateManager(private val store: KeyValueStore) {
                     events.add(NextEvent(name, "Iqama", iqamaT))
                 }
             }
-            return events.minByOrNull { it.targetTime }
+            val nextToday = events.minByOrNull { it.targetTime }
+            if (nextToday != null) return nextToday
+            val tomorrowFajr = tomorrowSchedule?.adhan?.get("Fajr")
+            if (tomorrowFajr != null && tomorrowFajr.isAfter(now)) {
+                return NextEvent("Fajr", "Adhan", tomorrowFajr)
+            }
+            return null
         }
 
         fun computeIntervalProgress(
