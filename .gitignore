@@ -1,0 +1,17 @@
+# Local user configuration & runtime state (auto-generated on first run)
+config.json
+cache.json
+state.json
+
+# Python bytecode & environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Editor / OS artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
