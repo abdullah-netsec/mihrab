@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import json
+import os
+import queue
+import shutil
+import socket
 import subprocess
+import tempfile
 import threading
+import time
 import urllib.request
-from typing import Callable, Optional
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from platform_utils import IS_LINUX, IS_MACOS, IS_WINDOWS, get_resource_path, subprocess_extra_kwargs
 
 RIYADH_QURAN_RADIO_URL = "https://stream.radiojar.com/0tpy1h0kxtzuv"
 RADIO_STATION_NAME = "Riyadh · Holy Quran Radio"
@@ -38,7 +48,8 @@ def _build_wmp_ps_script(stream_url: str, initial_volume: int) -> str:
         "$w.settings.mute = ($v -eq 0); "
         f"$w.URL = '{safe_url}'; "
         "$w.controls.play(); "
-        "$readTask = [Console]::In.ReadLineAsync(); "
+        "$sr = New-Object System.IO.StreamReader([Console]::OpenStandardInput()); "
+        "$readTask = $sr.ReadLineAsync(); "
         "$connectDeadline = [DateTime]::UtcNow.AddSeconds(12); "
         "$started = $false; "
         "$stallSince = $null; "
@@ -56,7 +67,7 @@ def _build_wmp_ps_script(stream_url: str, initial_volume: int) -> str:
         "        $w.settings.mute = ($v -eq 0) "
         "      } "
         "    }; "
-        "    $readTask = [Console]::In.ReadLineAsync() "
+        "    $readTask = $sr.ReadLineAsync() "
         "  }; "
         "  $ps = $w.playState; "
         "  if (-not $started) { "
@@ -97,16 +108,327 @@ def _build_wmp_ps_script(stream_url: str, initial_volume: int) -> str:
 def _default_proc_factory(cmd: list[str]) -> subprocess.Popen[str]:
     return subprocess.Popen(
         cmd,
-        creationflags=CREATE_NO_WINDOW,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         text=True,
+        **subprocess_extra_kwargs(),
     )
 
 
-def _send_proc_cmd(proc: Optional[subprocess.Popen[str]], line: str, close_stdin: bool = False) -> None:
-    if proc is None or proc.stdin is None:
+class _QueueStdout:
+    """Line-iterable stdout adapter backed by a thread-safe queue."""
+
+    def __init__(self, q: "queue.Queue[Optional[str]]") -> None:
+        self._q = q
+
+    def __iter__(self) -> "_QueueStdout":
+        return self
+
+    def __next__(self) -> str:
+        item = self._q.get()
+        if item is None:
+            raise StopIteration
+        return item
+
+    def readline(self) -> str:
+        item = self._q.get()
+        if item is None:
+            return ""
+        return item
+
+
+class _CommandStdin:
+    """Line-buffered stdin adapter dispatching VOL:<n> and QUIT commands."""
+
+    def __init__(
+        self,
+        on_volume: Callable[[int], None],
+        on_quit: Callable[[], None],
+    ) -> None:
+        self._on_volume = on_volume
+        self._on_quit = on_quit
+        self._buf = ""
+        self._closed = False
+        self._lock = threading.Lock()
+
+    def write(self, data: str) -> int:
+        with self._lock:
+            if self._closed:
+                return 0
+            self._buf += data
+            while "\n" in self._buf:
+                line, self._buf = self._buf.split("\n", 1)
+                cmd = line.strip()
+                if cmd == "QUIT":
+                    self._on_quit()
+                elif cmd.startswith("VOL:"):
+                    try:
+                        vol = max(0, min(100, int(cmd[4:])))
+                    except ValueError:
+                        vol = None
+                    if vol is not None:
+                        self._on_volume(vol)
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+
+
+class _ExternalStreamProc:
+    """Duck-typed Popen-compatible stream host for Linux/macOS external players."""
+
+    def __init__(self, stream_url: str, initial_volume: int) -> None:
+        self._out_q: "queue.Queue[Optional[str]]" = queue.Queue()
+        self._stop_ev = threading.Event()
+        self._proc: Optional[subprocess.Popen[Any]] = None
+        self._backend: str = ""
+        self._tmpdir: Optional[str] = None
+        self._sock_path: Optional[Path] = None
+        self._closed_out = False
+        self._lock = threading.Lock()
+
+        self.stdin = _CommandStdin(self._set_volume, self.terminate)
+        self.stdout = _QueueStdout(self._out_q)
+
+        vol = max(0, min(100, int(initial_volume)))
+        self._launch(stream_url, vol)
+
+    def _emit(self, line: str) -> None:
+        self._out_q.put(line)
+
+    def _close_output(self) -> None:
+        with self._lock:
+            if not self._closed_out:
+                self._closed_out = True
+                self._out_q.put(None)
+
+    def _launch(self, stream_url: str, vol: int) -> None:
+        mpv = shutil.which("mpv")
+        if mpv:
+            self._backend = "mpv"
+            self._tmpdir = tempfile.mkdtemp(prefix="mihrab_mpv_")
+            self._sock_path = Path(self._tmpdir) / "mpv.sock"
+            cmd = [
+                mpv,
+                "--no-video",
+                "--no-terminal",
+                "--really-quiet",
+                f"--volume={vol}",
+                f"--mute={'yes' if vol == 0 else 'no'}",
+                f"--input-ipc-server={self._sock_path}",
+                stream_url,
+            ]
+            self._proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            threading.Thread(target=self._monitor_mpv, daemon=True).start()
+            return
+
+        cvlc = shutil.which("cvlc")
+        if cvlc:
+            self._backend = "cvlc"
+            self._proc = subprocess.Popen(
+                [cvlc, "--intf", "rc", "--no-video", "--quiet", stream_url],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            self._set_volume(vol)
+            threading.Thread(target=self._monitor_generic, daemon=True).start()
+            return
+
+        ffplay = shutil.which("ffplay")
+        if ffplay:
+            self._backend = "ffplay"
+            self._proc = subprocess.Popen(
+                [ffplay, "-nodisp", "-autoexit", "-loglevel", "error", "-volume", str(vol), stream_url],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            threading.Thread(target=self._monitor_generic, daemon=True).start()
+            return
+
+        gst = shutil.which("gst-play-1.0")
+        if gst:
+            self._backend = "gst"
+            self._proc = subprocess.Popen(
+                [gst, "--quiet", "--no-interactive", f"--volume={vol / 100.0:.2f}", stream_url],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            threading.Thread(target=self._monitor_generic, daemon=True).start()
+            return
+
+        self._emit("NO_PLAYER\n")
+        self._close_output()
+
+    def _mpv_ipc(self, payload: dict[str, Any]) -> Optional[dict[str, Any]]:
+        if not self._sock_path or not self._sock_path.exists() or not hasattr(socket, "AF_UNIX"):
+            return None
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(1.0)
+                sock.connect(str(self._sock_path))
+                sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+                data = sock.recv(4096).decode("utf-8", errors="ignore").splitlines()
+                if data:
+                    return json.loads(data[0])
+        except Exception:
+            return None
+        return None
+
+    def _monitor_mpv(self) -> None:
+        proc = self._proc
+        if proc is None:
+            self._close_output()
+            return
+        deadline = time.monotonic() + 12.0
+        started = False
+        try:
+            while not self._stop_ev.is_set() and proc.poll() is None:
+                if not started:
+                    res = self._mpv_ipc({"command": ["get_property", "core-idle"]})
+                    if res is not None and res.get("error") == "success" and res.get("data") is False:
+                        started = True
+                        self._emit("PLAYING\n")
+                    elif time.monotonic() > deadline:
+                        self._emit("TIMEOUT\n")
+                        self.terminate()
+                        return
+                time.sleep(0.15)
+            if not self._stop_ev.is_set():
+                code = proc.poll()
+                self._emit(f"ENDED:{code if code is not None else 1}\n")
+        finally:
+            self._cleanup_tmpdir()
+            self._close_output()
+
+    def _monitor_generic(self) -> None:
+        proc = self._proc
+        if proc is None:
+            self._close_output()
+            return
+        try:
+            if not self._stop_ev.wait(0.9) and proc.poll() is None:
+                self._emit("PLAYING\n")
+            while not self._stop_ev.is_set() and proc.poll() is None:
+                self._stop_ev.wait(0.2)
+            if not self._stop_ev.is_set():
+                code = proc.poll()
+                self._emit(f"ENDED:{code if code is not None else 1}\n")
+        finally:
+            self._close_output()
+
+    def _set_volume(self, vol: int) -> None:
+        if self._backend == "mpv":
+            self._mpv_ipc({"command": ["set_property", "volume", vol]})
+            self._mpv_ipc({"command": ["set_property", "mute", vol == 0]})
+        elif self._backend == "cvlc" and self._proc is not None and self._proc.stdin is not None:
+            try:
+                vlc_vol = max(0, min(256, int(round(vol * 2.56))))
+                self._proc.stdin.write(f"volume {vlc_vol}\n")
+                self._proc.stdin.flush()
+            except Exception:
+                pass
+
+    def _cleanup_tmpdir(self) -> None:
+        if self._tmpdir:
+            shutil.rmtree(self._tmpdir, ignore_errors=True)
+            self._tmpdir = None
+
+    def poll(self) -> Optional[int]:
+        if self._proc is None:
+            return 0
+        return self._proc.poll()
+
+    def wait(self, timeout: Optional[float] = None) -> int:
+        if self._proc is None:
+            return 0
+        return self._proc.wait(timeout=timeout)
+
+    def terminate(self) -> None:
+        self._stop_ev.set()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            if self._backend == "mpv":
+                self._mpv_ipc({"command": ["quit"]})
+            elif self._backend == "cvlc" and proc.stdin is not None:
+                try:
+                    proc.stdin.write("quit\n")
+                    proc.stdin.flush()
+                except Exception:
+                    pass
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        self._cleanup_tmpdir()
+        self._close_output()
+
+    def kill(self) -> None:
+        self._stop_ev.set()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._cleanup_tmpdir()
+        self._close_output()
+
+
+def _build_stream_cmd(resolved_url: str, initial_volume: int) -> list[str]:
+    """Build the command list for the current platform's primary stream backend."""
+    vol = max(0, min(100, int(initial_volume)))
+    if IS_WINDOWS:
+        ps_script = _build_wmp_ps_script(resolved_url, vol)
+        return [
+            "powershell",
+            "-NoProfile",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            ps_script,
+        ]
+    if IS_MACOS:
+        helper = get_resource_path("assets", "mihrab-audio")
+        if helper.is_file():
+            return [str(helper), resolved_url, str(vol)]
+    return ["mihrab-external-stream", resolved_url, str(vol)]
+
+
+def launch_stream_backend(resolved_url: str, initial_volume: int = 100) -> Any:
+    """Launch the native or external stream playback backend for the current OS."""
+    vol = max(0, min(100, int(initial_volume)))
+    if IS_WINDOWS:
+        return _default_proc_factory(_build_stream_cmd(resolved_url, vol))
+
+    if IS_MACOS:
+        helper = get_resource_path("assets", "mihrab-audio")
+        if helper.is_file():
+            try:
+                if not os.access(helper, os.X_OK):
+                    helper.chmod(helper.stat().st_mode | 0o755)
+            except OSError:
+                pass
+            return _default_proc_factory([str(helper), resolved_url, str(vol)])
+
+    return _ExternalStreamProc(resolved_url, vol)
+
+
+def _send_proc_cmd(proc: Optional[Any], line: str, close_stdin: bool = False) -> None:
+    if proc is None or getattr(proc, "stdin", None) is None:
         return
     try:
         proc.stdin.write(line)
@@ -117,7 +439,7 @@ def _send_proc_cmd(proc: Optional[subprocess.Popen[str]], line: str, close_stdin
         pass
 
 
-def _terminate_proc(proc: Optional[subprocess.Popen[str]], graceful_timeout: float = 1.5) -> None:
+def _terminate_proc(proc: Optional[Any], graceful_timeout: float = 1.5) -> None:
     if proc is None:
         return
     try:
@@ -125,13 +447,13 @@ def _terminate_proc(proc: Optional[subprocess.Popen[str]], graceful_timeout: flo
             _send_proc_cmd(proc, "QUIT\n", close_stdin=True)
             try:
                 proc.wait(timeout=graceful_timeout)
-            except subprocess.TimeoutExpired:
+            except Exception:
                 proc.terminate()
                 try:
                     proc.wait(timeout=0.5)
-                except subprocess.TimeoutExpired:
+                except Exception:
                     proc.kill()
-        elif proc.stdin is not None:
+        elif getattr(proc, "stdin", None) is not None:
             try:
                 proc.stdin.close()
             except Exception:
@@ -150,7 +472,7 @@ class QuranRadioPlayer:
         muted: bool = False,
         on_state_change: Optional[Callable[[str, str], None]] = None,
         url_resolver: Optional[Callable[[str], str]] = None,
-        proc_factory: Optional[Callable[[list[str]], subprocess.Popen[str]]] = None,
+        proc_factory: Optional[Callable[[list[str]], Any]] = None,
         reconnect_delays: tuple[float, ...] = (2.0, 4.0, 8.0),
     ) -> None:
         self._lock = threading.Lock()
@@ -159,12 +481,13 @@ class QuranRadioPlayer:
         self._muted = bool(muted)
         self._on_state_change = on_state_change
         self._url_resolver = url_resolver or resolve_stream_url
+        self._custom_proc_factory = proc_factory
         self._proc_factory = proc_factory or _default_proc_factory
         self._reconnect_delays = tuple(reconnect_delays)
 
         self._session_id = 0
         self._stop_event = threading.Event()
-        self._proc: Optional[subprocess.Popen[str]] = None
+        self._proc: Optional[Any] = None
         self._thread: Optional[threading.Thread] = None
         self._state = RADIO_STATE_STOPPED
         self._detail = RADIO_STATION_NAME
@@ -366,19 +689,12 @@ class QuranRadioPlayer:
                     return
                 continue
 
-            ps_script = _build_wmp_ps_script(resolved_url, init_vol)
-            cmd = [
-                "powershell",
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                ps_script,
-            ]
-
-            proc: Optional[subprocess.Popen[str]] = None
+            proc: Optional[Any] = None
             try:
-                proc = self._proc_factory(cmd)
+                if self._custom_proc_factory is not None:
+                    proc = self._custom_proc_factory(_build_stream_cmd(resolved_url, init_vol))
+                else:
+                    proc = launch_stream_backend(resolved_url, init_vol)
             except Exception:
                 proc = None
 
@@ -413,6 +729,7 @@ class QuranRadioPlayer:
                 _terminate_proc(proc, graceful_timeout=0.5)
                 return
 
+            no_player = False
             try:
                 stdout = proc.stdout
                 if stdout is not None:
@@ -433,6 +750,9 @@ class QuranRadioPlayer:
                                 break
                             # Sync volume in case user dragged the slider while connecting
                             _send_proc_cmd(proc, f"VOL:{self.effective_volume}\n")
+                        elif line == "NO_PLAYER":
+                            no_player = True
+                            break
                         elif line in ("TIMEOUT", "STALLED") or line.startswith("ENDED:"):
                             break
             except Exception:
@@ -448,6 +768,15 @@ class QuranRadioPlayer:
             with self._lock:
                 if session_id != self._session_id:
                     return
+
+            if no_player:
+                err_msg = (
+                    "Install mpv or ffmpeg to stream radio"
+                    if IS_LINUX
+                    else "No compatible audio player found"
+                )
+                self._set_state_for_session(session_id, RADIO_STATE_ERROR, err_msg)
+                return
 
             if ever_played and retry_idx < len(self._reconnect_delays):
                 delay = self._reconnect_delays[retry_idx]

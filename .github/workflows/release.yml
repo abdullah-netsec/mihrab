@@ -1,0 +1,244 @@
+name: Build & Release Multi-OS
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version label (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Run unit tests
+        shell: pwsh
+        run: python -m unittest discover -p "test_*.py" -v
+
+      - name: Build Windows executable & zip
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "${{ inputs.version || 'v1.0.0' }}" }
+          python scripts/build_desktop.py --version $ver
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: release/*
+          if-no-files-found: error
+
+  build-macos:
+    name: macOS (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Homebrew Python 3.12 & Tkinter
+        run: |
+          brew install python@3.12 python-tk@3.12
+          PY_BIN="$(brew --prefix python@3.12)/bin/python3.12"
+          if [ ! -x "$PY_BIN" ]; then
+            PY_BIN="$(brew --prefix python@3.12)/libexec/bin/python3"
+          fi
+          "$PY_BIN" -m venv .venv
+          .venv/bin/python -c "import tkinter; print('Tkinter:', tkinter.TkVersion)"
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements-build.txt
+
+      - name: Run unit tests
+        run: .venv/bin/python -m unittest discover -p "test_*.py" -v
+
+      - name: Build macOS app bundle, DMG & zip
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VER="${{ github.ref_name }}"
+          else
+            VER="${{ inputs.version || 'v1.0.0' }}"
+          fi
+          .venv/bin/python scripts/build_desktop.py --version "$VER"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: release/*
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system Tkinter, Xvfb & Python venv
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-venv xvfb curl
+          /usr/bin/python3 -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install -r requirements-build.txt
+
+      - name: Run unit tests under Xvfb
+        run: xvfb-run -a .venv/bin/python -m unittest discover -p "test_*.py" -v
+
+      - name: Download appimagetool
+        run: |
+          curl -fsSL -o /tmp/appimagetool "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x /tmp/appimagetool
+          echo "APPIMAGETOOL=/tmp/appimagetool" >> "$GITHUB_ENV"
+
+      - name: Build Linux tarball & AppImage
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VER="${{ github.ref_name }}"
+          else
+            VER="${{ inputs.version || 'v1.0.0' }}"
+          fi
+          .venv/bin/python scripts/build_desktop.py --version "$VER"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: release/*
+          if-no-files-found: error
+
+  build-android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Configure release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS_IN: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KS_PATH="/tmp/mihrab-release.jks"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KS_PATH"
+            echo "MIHRAB_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "MIHRAB_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "MIHRAB_KEY_ALIAS=$KEY_ALIAS_IN" >> "$GITHUB_ENV"
+            echo "MIHRAB_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          else
+            RAND_PASS="mihrab-release-signing-key"
+            keytool -genkeypair -v \
+              -keystore "$KS_PATH" \
+              -alias mihrab \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$RAND_PASS" -keypass "$RAND_PASS" \
+              -dname "CN=Mihrab,O=Mihrab,C=SA"
+            echo "MIHRAB_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "MIHRAB_KEYSTORE_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
+            echo "MIHRAB_KEY_ALIAS=mihrab" >> "$GITHUB_ENV"
+            echo "MIHRAB_KEY_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run Android unit tests and build release APK
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VER="${{ github.ref_name }}"
+          else
+            VER="${{ inputs.version || 'v1.0.0' }}"
+          fi
+          gradle -p android testDebugUnitTest assembleRelease -PversionName="${VER#v}" --no-daemon
+
+      - name: Verify APK signature and stage release artifact
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VER="${{ github.ref_name }}"
+          else
+            VER="${{ inputs.version || 'v1.0.0' }}"
+          fi
+          APK_IN="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_IN" ]; then
+            echo "Expected signed release APK not found at $APK_IN"
+            exit 1
+          fi
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose "$APK_IN"
+          mkdir -p release
+          cp "$APK_IN" "release/Mihrab-${VER}-android.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos, build-linux, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all OS release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        working-directory: dist-release
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Mihrab ${{ github.ref_name }}
+          draft: false
+          prerelease: false
+          files: dist-release/*
+          body: |
+            ## Mihrab ${{ github.ref_name }} — Multi-OS Release
+
+            A calm, lightweight prayer times, Iqama check-in, and live Holy Quran Radio companion for **Windows**, **macOS**, **Linux**, and **Android**.
+
+            ### Downloads
+            - **Windows (x64)**: Download `Mihrab-${{ github.ref_name }}-windows-x64.exe` (standalone executable) or `.zip`
+            - **macOS (Apple Silicon)**: Download `Mihrab-${{ github.ref_name }}-macos-arm64.dmg` (drag `Mihrab.app` to Applications; right-click → Open on first launch if Gatekeeper prompts for unsigned apps) or `.zip`
+            - **Linux (x86_64)**: Download `Mihrab-${{ github.ref_name }}-linux-x86_64.AppImage` (`chmod +x` and run) or `.tar.gz` (includes `install.sh` + desktop entry; install `mpv` or `ffmpeg` for audio streaming/Adhan playback)
+            - **Android (APK)**: Download `Mihrab-${{ github.ref_name }}-android.apk` and install on Android 8.0+ (enable "Install unknown apps" when prompted)

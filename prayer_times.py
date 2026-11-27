@@ -271,7 +271,7 @@ def fetch_aladhan_times(
         }
     )
     url = f"https://api.aladhan.com/v1/timings/{date_str}?{params}"
-    req = urllib.request.Request(url, headers={"User-Agent": "WindowsPrayerWidget/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mihrab/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -312,7 +312,7 @@ def geocode_city(city: str, country: str = "", timeout: float = 5.0) -> Optional
     q = f"{city}, {country}".strip(", ")
     params = urllib.parse.urlencode({"q": q, "format": "json", "limit": 1})
     url = f"https://nominatim.openstreetmap.org/search?{params}"
-    req = urllib.request.Request(url, headers={"User-Agent": "WindowsPrayerWidget/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mihrab/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             items = json.loads(resp.read().decode("utf-8"))
@@ -324,8 +324,23 @@ def geocode_city(city: str, country: str = "", timeout: float = 5.0) -> Optional
 
 
 def autodetect_location(timeout: float = 4.0) -> Optional[Dict[str, object]]:
-    """Auto-detect approximate location via IP geolocation."""
-    req = urllib.request.Request("http://ip-api.com/json/", headers={"User-Agent": "WindowsPrayerWidget/1.0"})
+    """Auto-detect approximate location via HTTPS/HTTP IP geolocation."""
+    # Prefer HTTPS endpoint first
+    try:
+        req = urllib.request.Request("https://ipwho.is/", headers={"User-Agent": "Mihrab/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        if data.get("success") is True:
+            return {
+                "city": data.get("city", ""),
+                "country": data.get("country", ""),
+                "lat": float(data["latitude"]),
+                "lon": float(data["longitude"]),
+            }
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, KeyError, OSError):
+        pass
+
+    req = urllib.request.Request("http://ip-api.com/json/", headers={"User-Agent": "Mihrab/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))

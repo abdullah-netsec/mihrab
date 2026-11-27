@@ -7,6 +7,8 @@ import tkinter as tk
 from tkinter import font as tkfont
 from typing import Callable, Optional
 
+from platform_utils import IS_MACOS, IS_WINDOWS
+
 try:
     from PIL import Image, ImageDraw, ImageTk
 
@@ -173,7 +175,9 @@ def wcag_contrast_ratio(hex_a: str, hex_b: str) -> float:
 
 
 def enable_dpi_awareness() -> None:
-    """Enable per-monitor/system DPI awareness before creating Tk windows."""
+    """Enable per-monitor/system DPI awareness before creating Tk windows on Windows."""
+    if not IS_WINDOWS:
+        return
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
         return
@@ -196,6 +200,8 @@ def hex_to_colorref(hex_color: str) -> int:
 
 def apply_windows_chrome(win: tk.Misc, theme: dict) -> None:
     """Style the native Windows 11 titlebar, corners, and border to match the theme."""
+    if not IS_WINDOWS:
+        return
     try:
         win.update_idletasks()
         hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
@@ -220,22 +226,34 @@ def apply_windows_chrome(win: tk.Misc, theme: dict) -> None:
 
 
 def resolve_fonts(root: tk.Misc) -> dict[str, str]:
-    """Select calm native Windows 11 fonts with clean fallbacks."""
+    """Select calm native OS fonts with clean cross-platform fallbacks."""
     try:
         available = set(tkfont.families(root))
     except Exception:
         available = set()
 
-    def _pick(*candidates: str, default: str = "Segoe UI") -> str:
+    def _pick(*candidates: str, default: str) -> str:
         for fam in candidates:
             if fam in available:
                 return fam
         return default
 
+    if IS_WINDOWS:
+        return {
+            "display": _pick("Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI", default="Segoe UI"),
+            "body": _pick("Segoe UI Variable Text", "Segoe UI", default="Segoe UI"),
+            "mono": _pick("Cascadia Mono", "Consolas", "Segoe UI", default="Consolas"),
+        }
+    if IS_MACOS:
+        return {
+            "display": _pick("SF Pro Display", "Helvetica Neue", "Helvetica", default="Helvetica"),
+            "body": _pick("SF Pro Text", "Helvetica Neue", "Helvetica", default="Helvetica"),
+            "mono": _pick("SF Mono", "Menlo", "Monaco", default="Menlo"),
+        }
     return {
-        "display": _pick("Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI"),
-        "body": _pick("Segoe UI Variable Text", "Segoe UI"),
-        "mono": _pick("Cascadia Mono", "Consolas", "Segoe UI"),
+        "display": _pick("Inter", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", default="DejaVu Sans"),
+        "body": _pick("Inter", "Ubuntu", "Cantarell", "Noto Sans", "DejaVu Sans", default="DejaVu Sans"),
+        "mono": _pick("JetBrains Mono", "Ubuntu Mono", "DejaVu Sans Mono", default="DejaVu Sans Mono"),
     }
 
 
@@ -901,6 +919,8 @@ class CalmSlider(tk.Canvas):
         self.bind("<B1-Motion>", self._on_drag)
         self.bind("<ButtonRelease-1>", self._on_mouse_release)
         self.bind("<MouseWheel>", self._on_wheel)
+        self.bind("<Button-4>", lambda _e: self._apply_value(self._value + 5, notify_change=True, notify_release=True))
+        self.bind("<Button-5>", lambda _e: self._apply_value(self._value - 5, notify_change=True, notify_release=True))
 
     @property
     def value(self) -> int:

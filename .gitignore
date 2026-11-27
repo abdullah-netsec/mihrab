@@ -2,6 +2,7 @@
 config.json
 cache.json
 state.json
+mihrab.lock
 
 # Python bytecode & environments
 __pycache__/
@@ -9,6 +10,21 @@ __pycache__/
 *$py.class
 .venv/
 venv/
+
+# Desktop build & release artifacts
+build/
+dist/
+release/
+*.spec
+assets/mihrab-audio
+
+# Android build & signing artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
 
 # Editor / OS artifacts
 .vscode/

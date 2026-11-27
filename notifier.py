@@ -1,19 +1,45 @@
-"""Windows Toast notification and repeating beep alert engine."""
+"""Cross-platform notifications, Adhan playback, and repeating alert engine."""
 
 from __future__ import annotations
 
 import ctypes
+import math
+import shutil
+import struct
 import subprocess
+import tempfile
 import threading
 import time
-import urllib.request
-import winsound
+import wave
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
-from quran_radio import RIYADH_QURAN_RADIO_URL
+try:
+    import winsound
+except ImportError:  # pragma: no cover - non-Windows platforms
+    winsound = None  # type: ignore[assignment]
 
-DEFAULT_ADHAN_AUDIO_PATH = Path(__file__).resolve().parent / "assets" / "adhan.mp3"
+from platform_utils import (
+    APP_NAME,
+    IS_MACOS,
+    IS_WINDOWS,
+    get_resource_path,
+    subprocess_extra_kwargs,
+)
+from quran_radio import (
+    RIYADH_QURAN_RADIO_URL,
+    _terminate_proc,
+    launch_stream_backend,
+    resolve_stream_url,
+)
+
+DEFAULT_ADHAN_AUDIO_PATH = get_resource_path("assets", "adhan.mp3")
+
+CHIME_PATTERNS: dict[str, tuple[list[tuple[int, int]], float]] = {
+    "missed_iqama": ([(1650, 180), (950, 180), (1650, 180), (950, 180), (1800, 260)], 0.06),
+    "iqama": ([(988, 160), (1319, 160), (1568, 240)], 0.07),
+    "adhan": ([(880, 180), (1175, 260)], 0.08),
+}
 
 try:
     CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW
@@ -31,13 +57,112 @@ def _xml_escape(text: str) -> str:
     )
 
 
-def send_windows_toast(title: str, message: str, urgent: bool = False) -> None:
-    """Send a native Windows 10/11 toast notification asynchronously."""
-    safe_title = _xml_escape(title)
-    safe_msg = _xml_escape(message)
-    scenario = ' scenario="alarm"' if urgent else ""
+def _applescript_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
 
-    ps_script = f"""
+
+def _ensure_chime_wav(mode: str) -> Path:
+    """Generate (and cache in temp) a gentle sine-wave WAV chime for POSIX playback."""
+    key = mode if mode in CHIME_PATTERNS else "adhan"
+    out_path = Path(tempfile.gettempdir()) / f"mihrab_chime_{key}.wav"
+    if out_path.is_file() and out_path.stat().st_size > 44:
+        return out_path
+
+    notes, gap_sec = CHIME_PATTERNS[key]
+    sample_rate = 44100
+    amplitude = 14000
+    fade_samples = int(sample_rate * 0.012)
+    gap_samples = int(sample_rate * gap_sec)
+
+    frames = bytearray()
+    for idx, (freq, dur_ms) in enumerate(notes):
+        n_samples = max(1, int(sample_rate * (dur_ms / 1000.0)))
+        for i in range(n_samples):
+            env = 1.0
+            if i < fade_samples:
+                env = i / fade_samples
+            elif i > n_samples - fade_samples:
+                env = max(0.0, (n_samples - i) / fade_samples)
+            val = int(amplitude * env * math.sin(2.0 * math.pi * freq * i / sample_rate))
+            frames.extend(struct.pack("<h", val))
+        if idx < len(notes) - 1 and gap_samples > 0:
+            frames.extend(b"\x00\x00" * gap_samples)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+    return out_path
+
+
+def _build_posix_file_cmd(path: Path, is_wav: bool) -> Optional[list[str]]:
+    p = str(path)
+    if IS_MACOS:
+        afplay = shutil.which("afplay")
+        return [afplay, p] if afplay else None
+
+    if is_wav:
+        candidates = [
+            ("paplay", lambda b: [b, p]),
+            ("pw-play", lambda b: [b, p]),
+            ("aplay", lambda b: [b, "-q", p]),
+            ("ffplay", lambda b: [b, "-nodisp", "-autoexit", "-loglevel", "quiet", p]),
+            ("mpv", lambda b: [b, "--no-video", "--really-quiet", p]),
+        ]
+    else:
+        candidates = [
+            ("mpv", lambda b: [b, "--no-video", "--really-quiet", p]),
+            ("ffplay", lambda b: [b, "-nodisp", "-autoexit", "-loglevel", "quiet", p]),
+            ("cvlc", lambda b: [b, "--play-and-exit", "--intf", "dummy", "--quiet", p]),
+            ("mpg123", lambda b: [b, "-q", p]),
+            ("gst-play-1.0", lambda b: [b, "--quiet", "--no-interactive", p]),
+            ("paplay", lambda b: [b, p]),
+        ]
+
+    for binary, builder in candidates:
+        found = shutil.which(binary)
+        if found:
+            return builder(found)
+    return None
+
+
+def _play_posix_file(path: Path, stop_ev: threading.Event, is_wav: bool = False) -> bool:
+    cmd = _build_posix_file_cmd(path, is_wav=is_wav)
+    if cmd is None:
+        return False
+    proc: Optional[subprocess.Popen[bytes]] = None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        while not stop_ev.is_set():
+            if proc.poll() is not None:
+                return True
+            stop_ev.wait(0.1)
+        return True
+    except Exception:
+        return False
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+def send_notification(title: str, message: str, urgent: bool = False) -> None:
+    """Send a native desktop notification asynchronously on Windows, macOS, or Linux."""
+    if IS_WINDOWS:
+        safe_title = _xml_escape(title)
+        safe_msg = _xml_escape(message)
+        scenario = ' scenario="alarm"' if urgent else ""
+        ps_script = f"""
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
@@ -52,24 +177,39 @@ $xml.LoadXml(@"
   <audio silent="true"/>
 </toast>
 "@)
-$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("Windows Prayer Widget")
+$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("Mihrab")
 $notifier.Show([Windows.UI.Notifications.ToastNotification]::new($xml))
 """
+        cmd = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script]
+    elif IS_MACOS:
+        safe_title = _applescript_escape(title)
+        safe_msg = _applescript_escape(message)
+        osa = f'display notification "{safe_msg}" with title "{safe_title}"'
+        cmd = ["osascript", "-e", osa]
+    else:
+        notify_bin = shutil.which("notify-send")
+        if not notify_bin:
+            return
+        urgency = "critical" if urgent else "normal"
+        cmd = [notify_bin, "-a", APP_NAME, "-u", urgency, title, message]
 
     def _run() -> None:
         try:
             subprocess.run(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
-                creationflags=CREATE_NO_WINDOW,
+                cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=8,
                 check=False,
+                **subprocess_extra_kwargs(),
             )
         except Exception:
             pass
 
     threading.Thread(target=_run, daemon=True).start()
+
+
+send_windows_toast = send_notification
 
 
 class BeepAlarmController:
@@ -84,7 +224,7 @@ class BeepAlarmController:
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._active_mode: Optional[str] = None
-        self._radio_proc: Optional[subprocess.Popen[str]] = None
+        self._radio_proc: Optional[Any] = None
         self._adhan_audio_path = adhan_audio_path or DEFAULT_ADHAN_AUDIO_PATH
         self._quran_radio_url = quran_radio_url
 
@@ -119,36 +259,25 @@ class BeepAlarmController:
         proc = self._radio_proc
         self._radio_proc = None
         if proc is not None and proc.poll() is None:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
+            _terminate_proc(proc, graceful_timeout=0.5)
 
     def _play_pattern(self, mode: str, stop_ev: threading.Event) -> None:
+        if not IS_WINDOWS or winsound is None:
+            try:
+                wav_path = _ensure_chime_wav(mode)
+                _play_posix_file(wav_path, stop_ev, is_wav=True)
+            except Exception:
+                pass
+            return
+
+        notes, gap_sec = CHIME_PATTERNS.get(mode, CHIME_PATTERNS["adhan"])
         try:
-            if mode == "missed_iqama":
-                # Urgent alternating alarm
-                for freq, dur in [(1650, 180), (950, 180), (1650, 180), (950, 180), (1800, 260)]:
-                    if stop_ev.is_set():
-                        return
-                    winsound.Beep(freq, dur)
-                    time.sleep(0.06)
-            elif mode == "iqama":
-                # Distinct rising 3-note Iqama chime
-                for freq, dur in [(988, 160), (1319, 160), (1568, 240)]:
-                    if stop_ev.is_set():
-                        return
-                    winsound.Beep(freq, dur)
-                    time.sleep(0.07)
-            else:
-                # Pleasant 2-note Adhan chime
-                for freq, dur in [(880, 180), (1175, 260)]:
-                    if stop_ev.is_set():
-                        return
-                    winsound.Beep(freq, dur)
-                    time.sleep(0.08)
+            for freq, dur in notes:
+                if stop_ev.is_set():
+                    return
+                winsound.Beep(freq, dur)
+                time.sleep(gap_sec)
         except RuntimeError:
-            # Fallback if hardware beep is unavailable
             winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
 
     def _play_live_quran_radio(self, stop_ev: threading.Event) -> bool:
@@ -157,53 +286,22 @@ class BeepAlarmController:
             return False
 
         try:
-            req = urllib.request.Request(self._quran_radio_url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                stream_url = resp.geturl()
+            stream_url = resolve_stream_url(self._quran_radio_url, timeout=8.0)
         except Exception:
             return False
 
         if stop_ev.is_set():
             return True
 
-        safe_url = stream_url.replace("'", "''")
-        ps_script = (
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "$w = New-Object -ComObject WMPlayer.OCX; "
-            f"$w.URL = '{safe_url}'; "
-            "$w.controls.play(); "
-            "for ($i = 0; $i -lt 50; $i++) { "
-            "  [System.Windows.Forms.Application]::DoEvents(); "
-            "  if ($w.playState -eq 3) { break }; "
-            "  Start-Sleep -Milliseconds 150 "
-            "}; "
-            "if ($w.playState -ne 3 -and $w.playState -ne 6) { "
-            "  $w.controls.stop(); $w.close(); exit 2 "
-            "}; "
-            "Write-Output 'PLAYING'; "
-            "[Console]::Out.Flush(); "
-            "while ($w.playState -eq 3 -or $w.playState -eq 6 -or $w.playState -eq 9) { "
-            "  [System.Windows.Forms.Application]::DoEvents(); "
-            "  Start-Sleep -Milliseconds 200 "
-            "}; "
-            "$w.controls.stop(); $w.close()"
-        )
-
-        proc: Optional[subprocess.Popen[str]] = None
+        proc: Optional[Any] = None
         try:
-            proc = subprocess.Popen(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
-                creationflags=CREATE_NO_WINDOW,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-            )
+            proc = launch_stream_backend(stream_url, initial_volume=100)
             with self._lock:
                 if stop_ev.is_set():
-                    proc.terminate()
+                    _terminate_proc(proc, graceful_timeout=0.5)
                     return True
                 self._radio_proc = proc
-            # Wait up to ~9s for 'PLAYING' confirmation before falling back
+
             deadline = time.monotonic() + 9.0
             started = False
             while not stop_ev.is_set():
@@ -214,6 +312,8 @@ class BeepAlarmController:
                     if line == "PLAYING":
                         started = True
                         break
+                    if line in ("NO_PLAYER", "TIMEOUT", "STALLED") or line.startswith("ENDED:"):
+                        return False
                 if time.monotonic() > deadline:
                     return False
                 stop_ev.wait(0.1)
@@ -228,16 +328,15 @@ class BeepAlarmController:
                 if self._radio_proc is proc:
                     self._radio_proc = None
             if proc is not None and proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                _terminate_proc(proc, graceful_timeout=0.5)
 
     def _play_adhan_audio(self, stop_ev: threading.Event) -> bool:
-        """Play the Adhan audio file via Windows MCI until finished or stopped."""
+        """Play the Adhan audio file until finished or stopped."""
         if not self._adhan_audio_path.is_file():
             return False
+
+        if not IS_WINDOWS:
+            return _play_posix_file(self._adhan_audio_path, stop_ev, is_wav=False)
 
         alias = f"prayer_adhan_{threading.get_ident()}_{int(time.monotonic() * 1000)}"
         path_str = str(self._adhan_audio_path.resolve())

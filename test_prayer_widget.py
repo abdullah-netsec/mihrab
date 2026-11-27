@@ -3,16 +3,29 @@
 from __future__ import annotations
 
 import datetime as dt
+import io
 import queue
 import tempfile
 import threading
 import time
 import tkinter as tk
 import unittest
+import wave
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from alert_state import AlertStateManager
-from main import DEFAULT_CONFIG
+from main import DEFAULT_CONFIG, main as app_main, run_smoke_test
+from notifier import _ensure_chime_wav
+from platform_utils import (
+    APP_NAME,
+    APP_VERSION,
+    IS_WINDOWS,
+    get_data_dir,
+    get_resource_path,
+    startup_label,
+    subprocess_creationflags,
+)
 from prayer_times import (
     PRAYER_NAMES,
     DayPrayerSchedule,
@@ -518,7 +531,11 @@ class TestConfigAndSlider(unittest.TestCase):
         self.assertIs(DEFAULT_CONFIG["radio_muted"], False)
 
     def test_calm_slider_pixel_mapping_and_clamping(self) -> None:
-        root = tk.Tk()
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+            return
         root.withdraw()
         try:
             slider = CalmSlider(root, value=75, thumb_radius=6)
@@ -536,6 +553,42 @@ class TestConfigAndSlider(unittest.TestCase):
             self.assertEqual(slider.value, 100)
         finally:
             root.destroy()
+
+
+class TestCrossPlatformHelpers(unittest.TestCase):
+    def test_platform_utils_paths_and_flags(self) -> None:
+        adhan = get_resource_path("assets", "adhan.mp3")
+        self.assertTrue(adhan.is_file(), f"Missing asset at {adhan}")
+        self.assertTrue(get_data_dir().exists())
+        if IS_WINDOWS:
+            self.assertNotEqual(subprocess_creationflags(), 0)
+        else:
+            self.assertEqual(subprocess_creationflags(), 0)
+        self.assertIn(startup_label(), ("Start with Windows", "Start at Login", "Start on Login"))
+
+    def test_chime_wav_synthesis(self) -> None:
+        for mode in ("adhan", "iqama", "missed_iqama"):
+            wav_path = _ensure_chime_wav(mode)
+            self.assertTrue(wav_path.is_file())
+            self.assertGreater(wav_path.stat().st_size, 44)
+            with wave.open(str(wav_path), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getsampwidth(), 2)
+                self.assertEqual(wf.getframerate(), 44100)
+                self.assertGreater(wf.getnframes(), 0)
+
+    def test_main_cli_version_and_smoke_test(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = app_main(["--version"])
+        self.assertEqual(rc, 0)
+        self.assertIn(f"{APP_NAME} {APP_VERSION}", buf.getvalue())
+
+        buf2 = io.StringIO()
+        with redirect_stdout(buf2):
+            rc2 = run_smoke_test()
+        self.assertEqual(rc2, 0)
+        self.assertIn("OK", buf2.getvalue())
 
 
 if __name__ == "__main__":

@@ -1,17 +1,16 @@
-"""Peaceful Windows Desktop Prayer Widget UI with Check-In Alert Popup and Settings."""
+"""Peaceful Cross-Platform Desktop Prayer Widget UI with Check-In Alert Popup and Settings."""
 
 from __future__ import annotations
 
 import datetime as dt
-import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Callable, Dict, Optional
-import winreg
 
 from alert_state import ActiveAlert, AlertStateManager
 from notifier import BeepAlarmController, send_windows_toast
+from platform_utils import IS_MACOS, is_autostart_enabled, set_autostart, startup_label
 from prayer_times import (
     CALCULATION_METHODS,
     DISPLAY_NAMES,
@@ -51,8 +50,7 @@ from ui_theme import (
     resolve_fonts,
 )
 
-STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-STARTUP_APP_NAME = "WindowsPrayerWidget"
+DRAG_CURSOR = "openhand" if IS_MACOS else "fleur"
 
 # Uniform status pill styling lookup: (friendly_label, bg_token, fg_token)
 STATUS_PILL_MAP: dict[str, tuple[str, str, str]] = {
@@ -68,29 +66,11 @@ STATUS_PILL_MAP: dict[str, tuple[str, str, str]] = {
 
 
 def is_windows_startup_enabled() -> bool:
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_READ) as key:
-            winreg.QueryValueEx(key, STARTUP_APP_NAME)
-            return True
-    except OSError:
-        return False
+    return is_autostart_enabled()
 
 
 def set_windows_startup(enabled: bool, script_path: Path) -> None:
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
-            if enabled:
-                pythonw = Path(sys.executable).with_name("pythonw.exe")
-                exe = str(pythonw if pythonw.exists() else sys.executable)
-                cmd = f'"{exe}" "{script_path}"'
-                winreg.SetValueEx(key, STARTUP_APP_NAME, 0, winreg.REG_SZ, cmd)
-            else:
-                try:
-                    winreg.DeleteValue(key, STARTUP_APP_NAME)
-                except FileNotFoundError:
-                    pass
-    except OSError:
-        pass
+    set_autostart(enabled, script_path)
 
 
 def compute_interval_progress(
@@ -750,7 +730,7 @@ class SettingsDialog(tk.Toplevel):
         chk_row.pack(fill="x")
         for var, label_txt, right_pad in (
             (self.topmost_var, "Always on Top", s(16)),
-            (self.startup_var, "Start with Windows", 0),
+            (self.startup_var, startup_label(), 0),
         ):
             item = tk.Frame(chk_row, bg=t["bg_surface"], cursor="hand2")
             item.pack(side="left", padx=(0, right_pad))
@@ -955,7 +935,7 @@ class PrayerWidgetApp:
         self._scale = max(1.0, float(self.root.winfo_fpixels("1i")) / 96.0)
         self._fonts = resolve_fonts(self.root)
 
-        self.root.title("Prayer Times & Quran Radio")
+        self.root.title("Mihrab — Prayer Times & Quran Radio")
         self.root.configure(bg=self._theme["bg_main"])
         self.root.resizable(False, False)
         self.root.attributes("-topmost", bool(self.config.get("always_on_top", True)))
@@ -1054,15 +1034,15 @@ class PrayerWidgetApp:
         self.outer.pack(fill="both", expand=True)
 
         # 1. Top Calm Header (draggable)
-        self.header_frame = tk.Frame(self.outer, bg=t["bg_main"], cursor="fleur")
+        self.header_frame = tk.Frame(self.outer, bg=t["bg_main"], cursor=DRAG_CURSOR)
         self.header_frame.pack(fill="x")
         self._bind_drag(self.header_frame)
 
-        title_group = tk.Frame(self.header_frame, bg=t["bg_main"], cursor="fleur")
+        title_group = tk.Frame(self.header_frame, bg=t["bg_main"], cursor=DRAG_CURSOR)
         title_group.pack(side="left")
         self._bind_drag(title_group)
 
-        self.emblem_lbl = tk.Label(title_group, bg=t["bg_main"], bd=0, cursor="fleur")
+        self.emblem_lbl = tk.Label(title_group, bg=t["bg_main"], bd=0, cursor=DRAG_CURSOR)
         self.emblem_lbl.pack(side="left", padx=(0, s(7)))
         self._bind_drag(self.emblem_lbl)
 
@@ -1072,7 +1052,7 @@ class PrayerWidgetApp:
             font=(f_body, 10, "bold"),
             fg=t["accent_primary"],
             bg=t["bg_main"],
-            cursor="fleur",
+            cursor=DRAG_CURSOR,
         )
         self.title_lbl.pack(side="left")
         self._bind_drag(self.title_lbl)
@@ -1113,11 +1093,11 @@ class PrayerWidgetApp:
         self.settings_btn.pack(side="left")
 
         # 2. Clock & Date Block (draggable)
-        self.clock_section = tk.Frame(self.outer, bg=t["bg_main"], cursor="fleur")
+        self.clock_section = tk.Frame(self.outer, bg=t["bg_main"], cursor=DRAG_CURSOR)
         self.clock_section.pack(fill="x", pady=(s(8), s(12)))
         self._bind_drag(self.clock_section)
 
-        self.clock_row = tk.Frame(self.clock_section, bg=t["bg_main"], cursor="fleur")
+        self.clock_row = tk.Frame(self.clock_section, bg=t["bg_main"], cursor=DRAG_CURSOR)
         self.clock_row.pack(anchor="w")
         self._bind_drag(self.clock_row)
 
@@ -1127,7 +1107,7 @@ class PrayerWidgetApp:
             font=(f_disp, 28),
             fg=t["fg_primary"],
             bg=t["bg_main"],
-            cursor="fleur",
+            cursor=DRAG_CURSOR,
         )
         self.clock_digits_lbl.pack(side="left")
         self._bind_drag(self.clock_digits_lbl)
@@ -1138,7 +1118,7 @@ class PrayerWidgetApp:
             font=(f_disp, 11),
             fg=t["fg_secondary"],
             bg=t["bg_main"],
-            cursor="fleur",
+            cursor=DRAG_CURSOR,
         )
         self.clock_ampm_lbl.pack(side="left", anchor="s", padx=(s(6), 0), pady=(0, s(5)))
         self._bind_drag(self.clock_ampm_lbl)
@@ -1150,7 +1130,7 @@ class PrayerWidgetApp:
             fg=t["fg_secondary"],
             bg=t["bg_main"],
             anchor="w",
-            cursor="fleur",
+            cursor=DRAG_CURSOR,
         )
         self.date_lbl.pack(anchor="w", pady=(s(1), 0))
         self._bind_drag(self.date_lbl)
@@ -1162,7 +1142,7 @@ class PrayerWidgetApp:
             fg=t["accent_primary"],
             bg=t["bg_main"],
             anchor="w",
-            cursor="fleur",
+            cursor=DRAG_CURSOR,
         )
         self._bind_drag(self.hijri_lbl)
 
