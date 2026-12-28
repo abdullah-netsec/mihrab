@@ -36,9 +36,8 @@ from quran_radio import (
 DEFAULT_ADHAN_AUDIO_PATH = get_resource_path("assets", "adhan.mp3")
 
 CHIME_PATTERNS: dict[str, tuple[list[tuple[int, int]], float]] = {
-    "missed_iqama": ([(1650, 180), (950, 180), (1650, 180), (950, 180), (1800, 260)], 0.06),
-    "iqama": ([(988, 160), (1319, 160), (1568, 240)], 0.07),
-    "adhan": ([(880, 180), (1175, 260)], 0.08),
+    "iqama": ([(523, 220), (659, 320)], 0.08),
+    "adhan": ([(440, 220), (587, 300)], 0.08),
 }
 
 try:
@@ -70,20 +69,21 @@ def _ensure_chime_wav(mode: str) -> Path:
 
     notes, gap_sec = CHIME_PATTERNS[key]
     sample_rate = 44100
-    amplitude = 14000
-    fade_samples = int(sample_rate * 0.012)
+    amplitude = 9500
+    fade_samples = int(sample_rate * 0.018)
     gap_samples = int(sample_rate * gap_sec)
 
     frames = bytearray()
     for idx, (freq, dur_ms) in enumerate(notes):
         n_samples = max(1, int(sample_rate * (dur_ms / 1000.0)))
         for i in range(n_samples):
-            env = 1.0
+            t = i / sample_rate
+            env = math.exp(-3.5 * t)
             if i < fade_samples:
-                env = i / fade_samples
+                env *= i / fade_samples
             elif i > n_samples - fade_samples:
-                env = max(0.0, (n_samples - i) / fade_samples)
-            val = int(amplitude * env * math.sin(2.0 * math.pi * freq * i / sample_rate))
+                env *= max(0.0, (n_samples - i) / fade_samples)
+            val = int(amplitude * env * math.sin(2.0 * math.pi * freq * t))
             frames.extend(struct.pack("<h", val))
         if idx < len(notes) - 1 and gap_samples > 0:
             frames.extend(b"\x00\x00" * gap_samples)
@@ -266,29 +266,39 @@ class BeepAlarmController:
     def stop_locked(self) -> None:
         self._stop_event.set()
         self._active_mode = None
+        if IS_WINDOWS and winsound is not None:
+            try:
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except Exception:
+                pass
         proc = self._radio_proc
         self._radio_proc = None
         if proc is not None and proc.poll() is None:
             _terminate_proc(proc, graceful_timeout=0.5)
 
     def _play_pattern(self, mode: str, stop_ev: threading.Event) -> None:
-        if not IS_WINDOWS or winsound is None:
+        """Play a single soft harmonic WAV chime (never harsh PC speaker beeps)."""
+        if stop_ev.is_set():
+            return
+        try:
+            wav_path = _ensure_chime_wav(mode)
+        except Exception:
+            return
+
+        if IS_WINDOWS and winsound is not None:
             try:
-                wav_path = _ensure_chime_wav(mode)
-                _play_posix_file(wav_path, stop_ev, is_wav=True)
+                winsound.PlaySound(str(wav_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+                stop_ev.wait(0.8)
+                if stop_ev.is_set():
+                    winsound.PlaySound(None, winsound.SND_PURGE)
             except Exception:
                 pass
             return
 
-        notes, gap_sec = CHIME_PATTERNS.get(mode, CHIME_PATTERNS["adhan"])
         try:
-            for freq, dur in notes:
-                if stop_ev.is_set():
-                    return
-                winsound.Beep(freq, dur)
-                time.sleep(gap_sec)
-        except RuntimeError:
-            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+            _play_posix_file(wav_path, stop_ev, is_wav=True)
+        except Exception:
+            pass
 
     def _play_live_quran_radio(self, stop_ev: threading.Event) -> bool:
         """Stream live regional Quran Radio until stopped."""
@@ -381,13 +391,12 @@ class BeepAlarmController:
         stop_ev: threading.Event,
         use_live_radio_for_adhan: bool = True,
     ) -> None:
+        """Play Adhan audio or a single gentle Iqama chime once — never repeating beeps."""
+        del interval_sec  # Kept in signature for compatibility; repeating beeps removed.
         if mode == "adhan":
             if use_live_radio_for_adhan and self._play_live_quran_radio(stop_ev):
                 return
             if self._play_adhan_audio(stop_ev):
                 return
-        effective_interval = max(1.2, interval_sec * 0.55) if mode == "missed_iqama" else interval_sec
-        while not stop_ev.is_set():
-            self._play_pattern(mode, stop_ev)
-            if stop_ev.wait(effective_interval):
-                break
+        # Single gentle chime once for Iqama (or fallback if Adhan audio unavailable)
+        self._play_pattern(mode, stop_ev)

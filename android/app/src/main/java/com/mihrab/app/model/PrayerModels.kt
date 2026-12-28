@@ -87,8 +87,7 @@ data class DayPrayerSchedule(
 
 enum class AlertKind(val wireName: String) {
     ADHAN("adhan"),
-    IQAMA("iqama"),
-    MISSED_IQAMA("missed_iqama");
+    IQAMA("iqama");
 
     companion object {
         fun fromWire(value: String?): AlertKind =
@@ -108,8 +107,6 @@ data class PrayerCheckInState(
     var adhanCheckedIn: Boolean = false,
     var iqamaTriggered: Boolean = false,
     var iqamaCheckedIn: Boolean = false,
-    var missedIqamaTriggered: Boolean = false,
-    var missedIqamaAck: Boolean = false,
     var expiredOnBoot: Boolean = false,
 )
 

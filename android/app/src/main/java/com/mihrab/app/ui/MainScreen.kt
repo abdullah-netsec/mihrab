@@ -49,9 +49,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,22 +82,267 @@ private val DATE_FMT = DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy", Locale.U
 private val ROW_TIME_FMT = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
 
 @Composable
-fun MihrabCrescentIcon(
+fun MihrabMosqueIcon(
     tint: Color,
-    starTint: Color,
+    goldTint: Color,
+    bgColor: Color,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
         val s = size.minDimension
-        val outer = Path().apply {
-            addOval(androidx.compose.ui.geometry.Rect(s * 0.08f, s * 0.08f, s * 0.92f, s * 0.92f))
+        // Base terrace
+        drawRect(
+            color = tint,
+            topLeft = Offset(s * 0.14f, s * 0.72f),
+            size = Size(s * 0.72f, s * 0.18f),
+        )
+        // Central dome
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(s * 0.22f, s * 0.34f),
+            size = Size(s * 0.56f, s * 0.68f),
+        )
+        // Pointed peak
+        val peak = Path().apply {
+            moveTo(s * 0.50f, s * 0.22f)
+            lineTo(s * 0.34f, s * 0.44f)
+            lineTo(s * 0.66f, s * 0.44f)
+            close()
         }
-        val cutout = Path().apply {
-            addOval(androidx.compose.ui.geometry.Rect(s * 0.30f, -s * 0.06f, s * 1.06f, s * 0.72f))
+        drawPath(peak, color = tint)
+        // Twin minarets
+        for (mx in listOf(0.17f, 0.83f)) {
+            drawRect(
+                color = tint,
+                topLeft = Offset(s * (mx - 0.045f), s * 0.42f),
+                size = Size(s * 0.09f, s * 0.46f),
+            )
+            val spire = Path().apply {
+                moveTo(s * mx, s * 0.30f)
+                lineTo(s * (mx - 0.045f), s * 0.43f)
+                lineTo(s * (mx + 0.045f), s * 0.43f)
+                close()
+            }
+            drawPath(spire, color = tint)
         }
-        val crescent = Path.combine(PathOperation.Difference, outer, cutout)
-        drawPath(crescent, color = tint)
-        drawCircle(color = starTint, radius = s * 0.085f, center = Offset(s * 0.74f, s * 0.28f))
+        // Golden finial
+        drawLine(
+            color = goldTint,
+            start = Offset(s * 0.50f, s * 0.11f),
+            end = Offset(s * 0.50f, s * 0.24f),
+            strokeWidth = s * 0.045f,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(color = goldTint, radius = s * 0.075f, center = Offset(s * 0.50f, s * 0.11f))
+        // Arched doorway cutout
+        drawArc(
+            color = bgColor,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(s * 0.41f, s * 0.64f),
+            size = Size(s * 0.18f, s * 0.26f),
+        )
+        drawRect(
+            color = bgColor,
+            topLeft = Offset(s * 0.41f, s * 0.76f),
+            size = Size(s * 0.18f, s * 0.14f),
+        )
+    }
+}
+
+@Composable
+private fun MosqueSkylineBanner(
+    palette: MihrabPalette,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, palette.borderAccent),
+        color = palette.skyBottom,
+        modifier = modifier
+            .fillMaxWidth()
+            .height(74.dp),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawRect(
+                brush = Brush.verticalGradient(listOf(palette.skyTop, palette.skyBottom)),
+                size = size,
+            )
+
+            // Stars or soft sunlight glow
+            if (palette.isDark) {
+                val stars = listOf(
+                    Triple(0.08f, 0.24f, 1.8f),
+                    Triple(0.16f, 0.16f, 1.3f),
+                    Triple(0.29f, 0.22f, 1.6f),
+                    Triple(0.38f, 0.14f, 1.2f),
+                    Triple(0.62f, 0.15f, 1.3f),
+                    Triple(0.71f, 0.23f, 1.7f),
+                    Triple(0.84f, 0.17f, 1.4f),
+                    Triple(0.92f, 0.26f, 1.8f),
+                )
+                for ((sx, sy, sr) in stars) {
+                    drawCircle(
+                        color = palette.starColor.copy(alpha = 0.8f),
+                        radius = sr.dp.toPx() * 0.65f,
+                        center = Offset(w * sx, h * sy),
+                    )
+                }
+            } else {
+                drawCircle(
+                    color = palette.accentWarm.copy(alpha = 0.14f),
+                    radius = h * 0.44f,
+                    center = Offset(w * 0.50f, h * 0.62f),
+                )
+            }
+
+            // Quiet crescent moon in upper-right
+            val mcx = w * 0.87f
+            val mcy = h * 0.26f
+            val mr = h * 0.105f
+            drawCircle(color = palette.starColor.copy(alpha = 0.85f), radius = mr, center = Offset(mcx, mcy))
+            drawCircle(
+                color = palette.skyTop,
+                radius = mr * 0.92f,
+                center = Offset(mcx + mr * 0.48f, mcy - mr * 0.26f),
+            )
+
+            val baseY = h * 0.82f
+            drawRect(color = palette.domeFill, topLeft = Offset(0f, baseY), size = Size(w, h - baseY))
+
+            val strokeW = 1.2.dp.toPx()
+            // Side domes
+            for (dCx in listOf(0.31f, 0.69f)) {
+                val dx = w * dCx
+                val drW = w * 0.085f
+                val drH = h * 0.28f
+                drawArc(
+                    color = palette.domeFill,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(dx - drW, baseY - drH),
+                    size = Size(drW * 2f, drH * 2f),
+                )
+                drawArc(
+                    color = palette.domeOutline,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(dx - drW, baseY - drH),
+                    size = Size(drW * 2f, drH * 2f),
+                    style = Stroke(width = strokeW),
+                )
+                drawLine(
+                    color = palette.starColor.copy(alpha = 0.85f),
+                    start = Offset(dx, baseY - drH - h * 0.07f),
+                    end = Offset(dx, baseY - drH),
+                    strokeWidth = strokeW,
+                )
+            }
+
+            // Twin minarets
+            for (mCx in listOf(0.17f, 0.83f)) {
+                val mx = w * mCx
+                val mw = w * 0.016f
+                val mTop = h * 0.26f
+                val balY = h * 0.44f
+                drawRect(
+                    color = palette.domeFill,
+                    topLeft = Offset(mx - mw, mTop + h * 0.12f),
+                    size = Size(mw * 2f, h - (mTop + h * 0.12f)),
+                )
+                drawRect(
+                    color = palette.domeOutline,
+                    topLeft = Offset(mx - mw, mTop + h * 0.12f),
+                    size = Size(mw * 2f, h - (mTop + h * 0.12f)),
+                    style = Stroke(width = strokeW),
+                )
+                drawRect(
+                    color = palette.domeFill,
+                    topLeft = Offset(mx - mw * 1.65f, balY),
+                    size = Size(mw * 3.3f, h * 0.065f),
+                )
+                drawRect(
+                    color = palette.domeOutline,
+                    topLeft = Offset(mx - mw * 1.65f, balY),
+                    size = Size(mw * 3.3f, h * 0.065f),
+                    style = Stroke(width = strokeW),
+                )
+                val spire = Path().apply {
+                    moveTo(mx, mTop)
+                    lineTo(mx - mw, mTop + h * 0.14f)
+                    lineTo(mx + mw, mTop + h * 0.14f)
+                    close()
+                }
+                drawPath(spire, color = palette.domeFill)
+                drawPath(spire, color = palette.domeOutline, style = Stroke(width = strokeW))
+                drawCircle(
+                    color = palette.starColor.copy(alpha = 0.85f),
+                    radius = 1.4.dp.toPx(),
+                    center = Offset(mx, mTop - 1.5.dp.toPx()),
+                )
+            }
+
+            // Central grand dome
+            val cx = w / 2f
+            val cdW = w * 0.145f
+            val cdH = h * 0.44f
+            val domeTop = baseY - cdH
+            drawArc(
+                color = palette.domeFill,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = true,
+                topLeft = Offset(cx - cdW, domeTop),
+                size = Size(cdW * 2f, cdH * 2f),
+            )
+            drawArc(
+                color = palette.domeOutline,
+                startAngle = 180f,
+                sweepAngle = 180f,
+                useCenter = false,
+                topLeft = Offset(cx - cdW, domeTop),
+                size = Size(cdW * 2f, cdH * 2f),
+                style = Stroke(width = strokeW * 1.15f),
+            )
+            val finialTop = domeTop - h * 0.18f
+            drawLine(
+                color = palette.starColor,
+                start = Offset(cx, finialTop),
+                end = Offset(cx, domeTop),
+                strokeWidth = strokeW * 1.1f,
+            )
+            drawCircle(color = palette.starColor, radius = 2.dp.toPx(), center = Offset(cx, finialTop))
+
+            // Warm glowing arched sanctuary windows
+            val winCol = palette.accentWarm.copy(alpha = if (palette.isDark) 0.72f else 0.45f)
+            for (ox in listOf(-0.06f, 0f, 0.06f)) {
+                val wx = cx + w * ox
+                val ww = w * 0.014f
+                val wh = h * 0.12f
+                val wy = baseY + h * 0.03f
+                drawArc(
+                    color = winCol,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(wx - ww, wy - wh / 2f),
+                    size = Size(ww * 2f, wh),
+                )
+                drawRect(
+                    color = winCol,
+                    topLeft = Offset(wx - ww, wy),
+                    size = Size(ww * 2f, wh / 2f),
+                )
+            }
+        }
     }
 }
 
@@ -144,6 +392,8 @@ fun MainScreen(
                 onRefreshSchedule = onRefreshSchedule,
                 onOpenSettings = onOpenSettings,
             )
+
+            MosqueSkylineBanner(palette = p)
 
             ClockAndDateSection(
                 palette = p,
@@ -216,10 +466,11 @@ private fun TopHeaderBar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            MihrabCrescentIcon(
+            MihrabMosqueIcon(
                 tint = palette.accentPrimary,
-                starTint = palette.accentWarm,
-                modifier = Modifier.size(22.dp),
+                goldTint = palette.accentWarm,
+                bgColor = palette.bgMain,
+                modifier = Modifier.size(24.dp),
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
@@ -227,6 +478,13 @@ private fun TopHeaderBar(
                 color = palette.accentPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "\u00b7 \u0645\u0650\u062d\u0631\u0627\u0628",
+                color = palette.accentWarm,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
 
@@ -350,7 +608,37 @@ private fun HeroCountdownCard(
         border = BorderStroke(1.dp, palette.borderAccent),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Subtle Mihrab pointed-arch filigree border + golden apex ornament
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val inset = 6.dp.toPx()
+                val apexX = size.width / 2f
+                val apexY = inset + 2.dp.toPx()
+                val shoulderY = inset + 14.dp.toPx()
+                val archPath = Path().apply {
+                    moveTo(inset, size.height - inset)
+                    lineTo(inset, shoulderY)
+                    quadraticTo(size.width * 0.28f, inset + 4.dp.toPx(), apexX, apexY)
+                    quadraticTo(size.width * 0.72f, inset + 4.dp.toPx(), size.width - inset, shoulderY)
+                    lineTo(size.width - inset, size.height - inset)
+                }
+                drawPath(
+                    path = archPath,
+                    color = palette.archStroke.copy(alpha = 0.55f),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+                val d = 3.2.dp.toPx()
+                val diamond = Path().apply {
+                    moveTo(apexX, apexY - d)
+                    lineTo(apexX + d, apexY)
+                    lineTo(apexX, apexY + d)
+                    lineTo(apexX - d, apexY)
+                    close()
+                }
+                drawPath(diamond, color = palette.accentWarm.copy(alpha = 0.8f))
+            }
+
+            Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -419,13 +707,14 @@ private fun HeroCountdownCard(
                     .clip(RoundedCornerShape(3.dp))
                     .background(palette.trackBg),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0.02f, 1f))
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(accent),
-                )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0.02f, 1f))
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(accent),
+                    )
+                }
             }
         }
     }
@@ -438,11 +727,6 @@ private fun InlineAlertBanner(
     onOpenPopup: () -> Unit,
 ) {
     val (bg, border, label) = when (alert.kind) {
-        AlertKind.MISSED_IQAMA -> Triple(
-            palette.alertMissedBg,
-            palette.alertMissedAccent,
-            "${alert.prayer} Iqama missed",
-        )
         AlertKind.IQAMA -> Triple(
             palette.alertIqamaBg,
             palette.alertIqamaAccent,
@@ -536,14 +820,13 @@ private fun PrayerScheduleCard(
                     if (passed) "Passed" else "Dawn"
                 }
 
-                val isPassed = statusText in setOf("Passed", "Checked", "Ack")
+                val isPassed = statusText in setOf("Passed", "Done", "Checked")
 
                 val (pillBg, pillFg) = when (statusText) {
-                    "Checked", "Adhan OK", "Adhan" -> palette.pillSageBg to palette.accentPrimary
+                    "Done", "Checked", "Adhan OK", "Adhan" -> palette.pillSageBg to palette.accentPrimary
                     "Iqama" -> palette.pillWarmBg to palette.accentWarm
-                    "Missed" -> palette.pillRoseBg to palette.accentGentleRose
                     "Dawn" -> palette.pillMutedBg to palette.accentDawn
-                    "Ack", "Passed" -> palette.pillMutedBg to palette.fgMuted
+                    "Passed" -> palette.pillMutedBg to palette.fgMuted
                     else -> palette.pillMutedBg to palette.fgSecondary
                 }
 
@@ -791,26 +1074,19 @@ private fun CheckInAlertDialog(
     var confirmed by remember(alert) { mutableStateOf(false) }
 
     val (accent, eyebrow, heading, body, checkLabel) = when (alert.kind) {
-        AlertKind.MISSED_IQAMA -> Penta(
-            palette.alertMissedAccent,
-            "${prefix}Missed Iqama",
-            "${alert.prayer} Iqama Missed",
-            "${alert.prayer} Iqama ($timeStr) has passed.\nPlease pray when able and confirm below.",
-            "Acknowledge ${alert.prayer} Missed Iqama",
-        )
         AlertKind.IQAMA -> Penta(
             palette.alertIqamaAccent,
-            "${prefix}Iqama Reminder",
+            "${prefix}Iqama Time",
             "${alert.prayer} Iqama is Now",
-            "${alert.prayer} Iqama starts at $timeStr.\nConfirm in the popup below to silence the chime.",
-            "I saw ${alert.prayer} Iqama \u2014 Check In",
+            "${alert.prayer} Iqama starts at $timeStr.",
+            "Dismiss ${alert.prayer} Iqama",
         )
         AlertKind.ADHAN -> Penta(
             palette.alertAdhanAccent,
-            "${prefix}Adhan Reminder",
+            "${prefix}Adhan Time",
             "Time for ${alert.prayer} Prayer",
-            "${alert.prayer} Adhan is at $timeStr.\nConfirm in the popup below to stop the Adhan alert.",
-            "I saw ${alert.prayer} Adhan \u2014 Check In",
+            "${alert.prayer} Adhan is at $timeStr.",
+            "Dismiss ${alert.prayer} Adhan",
         )
     }
 

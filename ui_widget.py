@@ -47,12 +47,15 @@ from ui_theme import (
     CalmCheckbox,
     CalmProgressBar,
     CalmSlider,
+    MihrabArchCard,
+    MosqueSkylineBanner,
     RoundedFrame,
     SoftButton,
     StatusPill,
     StyledEntry,
     apply_windows_chrome,
     create_crescent_photo,
+    create_mosque_emblem_photo,
     create_swatch_photo,
     enable_dpi_awareness,
     get_theme,
@@ -64,12 +67,11 @@ DRAG_CURSOR = "openhand" if IS_MACOS else "fleur"
 
 # Uniform status pill styling lookup: (friendly_label, bg_token, fg_token)
 STATUS_PILL_MAP: dict[str, tuple[str, str, str]] = {
-    "Checked": ("Checked", "pill_sage_bg", "accent_primary"),
+    "Done": ("Done", "pill_sage_bg", "accent_primary"),
+    "Checked": ("Done", "pill_sage_bg", "accent_primary"),
     "Adhan OK": ("Adhan OK", "pill_sage_bg", "accent_primary"),
-    "Iqama!": ("Iqama", "pill_warm_bg", "accent_warm"),
-    "Adhan!": ("Adhan", "pill_sage_bg", "accent_primary"),
-    "MISSED!": ("Missed", "pill_rose_bg", "accent_gentle_rose"),
-    "Missed (Ack)": ("Ack", "pill_muted_bg", "fg_muted"),
+    "Iqama": ("Iqama", "pill_warm_bg", "accent_warm"),
+    "Adhan": ("Adhan", "pill_sage_bg", "accent_primary"),
     "Passed": ("Passed", "pill_muted_bg", "fg_muted"),
     "Upcoming": ("Upcoming", "pill_muted_bg", "fg_secondary"),
 }
@@ -119,36 +121,27 @@ def _alert_visual_tokens(alert: ActiveAlert, theme: dict) -> tuple[str, str, str
     time_str = alert.event_time.strftime("%I:%M %p").lstrip("0")
     prefix = "Test · " if alert.is_test else ""
 
-    if alert.kind == "missed_iqama":
-        return (
-            theme["alert_missed_bg"],
-            theme["alert_missed_accent"],
-            f"{prefix}Missed Iqama",
-            f"{alert.prayer} Iqama Missed",
-            f"{alert.prayer} Iqama ({time_str}) has passed.\nPlease pray when able and acknowledge below.",
-            f"Acknowledge {alert.prayer} Missed Iqama",
-        )
     if alert.kind == "iqama":
         return (
             theme["alert_iqama_bg"],
             theme["alert_iqama_accent"],
-            f"{prefix}Iqama Reminder",
+            f"{prefix}Iqama Time",
             f"{alert.prayer} Iqama is Now",
-            f"{alert.prayer} Iqama starts at {time_str}.\nCheck in below to silence the gentle chime.",
-            f"I saw {alert.prayer} Iqama — Check In",
+            f"{alert.prayer} Iqama starts at {time_str}.",
+            f"Dismiss {alert.prayer} Iqama",
         )
     return (
         theme["alert_adhan_bg"],
         theme["alert_adhan_accent"],
-        f"{prefix}Adhan Reminder",
+        f"{prefix}Adhan Time",
         f"Time for {alert.prayer} Prayer",
-        f"{alert.prayer} Adhan is at {time_str}.\nCheck in below when you are ready to stop the chime.",
-        f"I saw {alert.prayer} Adhan — Check In",
+        f"{alert.prayer} Adhan is at {time_str}.",
+        f"Dismiss {alert.prayer} Adhan",
     )
 
 
 class CheckInPopup(tk.Toplevel):
-    """Calm always-on-top alert popup with a Check-In box that stops beeping when checked."""
+    """Calm always-on-top Adhan/Iqama popup that can be dismissed anytime."""
 
     def __init__(
         self,
@@ -193,8 +186,8 @@ class CheckInPopup(tk.Toplevel):
         self.geometry(f"{w}x{h}+{x}+{y}")
 
     def _on_close_attempt(self) -> None:
-        self.bell()
-        self.lift()
+        self.on_checkin(self.alert)
+        self.destroy()
 
     def _build_ui(self) -> None:
         t = self.theme
@@ -298,7 +291,7 @@ class CheckInPopup(tk.Toplevel):
 
         self._hint_lbl = tk.Label(
             body,
-            text="Reminder chime continues gently until checked in.",
+            text="Click above or close this window to dismiss.",
             font=(self._fonts["body"], 8, "italic"),
             fg=t["fg_muted"],
             bg=bg,
@@ -742,23 +735,10 @@ class SettingsDialog(tk.Toplevel):
             self._make_entry(iq_grid, iv, width=6, justify="center").grid(row=idx, column=1, padx=s(8), pady=s(3))
             self._make_entry(iq_grid, av, width=6, justify="center").grid(row=idx, column=2, padx=(s(8), 0), pady=s(3))
 
-        # 5. Alerts & Behavior
-        al_card = self._make_card(right_col, "Alerts & Behavior")
+        # 5. Behavior & Startup
+        al_card = self._make_card(right_col, "Behavior & Startup")
         al_card.pack(fill="x", pady=(0, s(10)))
         ab = al_card.body
-
-        num_row = tk.Frame(ab, bg=t["bg_surface"])
-        num_row.pack(fill="x", pady=(0, s(10)))
-        num_row.columnconfigure(1, weight=1)
-        num_row.columnconfigure(3, weight=1)
-
-        self.beep_sec_var = tk.StringVar(value=str(self.config_data.get("beep_interval_sec", 3.0)))
-        self.grace_var = tk.StringVar(value=str(self.config_data.get("missed_iqama_grace_minutes", 5)))
-
-        tk.Label(num_row, text="Beep every (s)", **lbl_opts).grid(row=0, column=0, sticky="w", padx=(0, s(6)))
-        self._make_entry(num_row, self.beep_sec_var, width=6, justify="center").grid(row=0, column=1, sticky="w", padx=(0, s(10)))
-        tk.Label(num_row, text="Missed grace (m)", **lbl_opts).grid(row=0, column=2, sticky="w", padx=(0, s(6)))
-        self._make_entry(num_row, self.grace_var, width=6, justify="center").grid(row=0, column=3, sticky="w")
 
         self.topmost_var = tk.BooleanVar(value=bool(self.config_data.get("always_on_top", True)))
         self.startup_var = tk.BooleanVar(value=is_windows_startup_enabled())
@@ -806,8 +786,8 @@ class SettingsDialog(tk.Toplevel):
                 radius=s(8),
             ).pack(side="left")
 
-        # 6. Test Reminders
-        test_card = self._make_card(right_col, "Test Reminders", accent_key="fg_secondary")
+        # 6. Test Alerts
+        test_card = self._make_card(right_col, "Test Alerts", accent_key="fg_secondary")
         test_card.pack(fill="both", expand=True)
         test_row = tk.Frame(test_card.body, bg=t["bg_surface"])
         test_row.pack(fill="x")
@@ -815,7 +795,6 @@ class SettingsDialog(tk.Toplevel):
         for kind, text, bg_k, fg_k in (
             ("adhan", "Test Adhan", "alert_adhan_bg", "accent_primary"),
             ("iqama", "Test Iqama", "alert_iqama_bg", "accent_warm"),
-            ("missed_iqama", "Test Missed", "alert_missed_bg", "accent_gentle_rose"),
         ):
             SoftButton(
                 test_row,
@@ -932,12 +911,10 @@ class SettingsDialog(tk.Toplevel):
         try:
             lat = float(self.lat_var.get())
             lon = float(self.lon_var.get())
-            beep_sec = max(1.0, float(self.beep_sec_var.get()))
-            grace = max(1, int(self.grace_var.get()))
             iqama_minutes = {k: max(0, int(v.get())) for k, v in self.iqama_vars.items()}
             adjustments = {k: int(v.get()) for k, v in self.adj_vars.items()}
         except ValueError:
-            messagebox.showerror("Invalid Input", "Please enter valid numbers for coordinates, Iqama delays, and timings.", parent=self)
+            messagebox.showerror("Invalid Input", "Please enter valid numbers for coordinates, Iqama delays, and offsets.", parent=self)
             return
 
         new_cfg = dict(self.config_data)
@@ -952,8 +929,6 @@ class SettingsDialog(tk.Toplevel):
                 "use_aladhan_api": self.use_api_var.get(),
                 "iqama_minutes": iqama_minutes,
                 "adjustments": adjustments,
-                "beep_interval_sec": beep_sec,
-                "missed_iqama_grace_minutes": grace,
                 "always_on_top": self.topmost_var.get(),
                 "auto_location": self.auto_location_var.get(),
                 "theme": self.selected_theme_var.get(),
@@ -1046,17 +1021,19 @@ class PrayerWidgetApp:
 
     def _apply_window_chrome_and_icons(self) -> None:
         t = self._theme
-        self._window_icon_photo = create_crescent_photo(self._s(24), t["accent_primary"])
+        self._window_icon_photo = create_mosque_emblem_photo(self._s(24), t["accent_primary"], t["accent_warm"])
         if self._window_icon_photo is not None:
             try:
                 self.root.iconphoto(False, self._window_icon_photo)
             except tk.TclError:
                 pass
-        self._header_emblem_photo = create_crescent_photo(self._s(18), t["accent_primary"], t["bg_main"])
+        self._header_emblem_photo = create_mosque_emblem_photo(
+            self._s(20), t["accent_primary"], t["accent_warm"], t["bg_main"]
+        )
         if self._header_emblem_photo is not None:
             self.emblem_lbl.configure(image=self._header_emblem_photo, bg=t["bg_main"])
         else:
-            self.emblem_lbl.configure(text="☾", fg=t["accent_primary"], bg=t["bg_main"])
+            self.emblem_lbl.configure(text="🕌", fg=t["accent_primary"], bg=t["bg_main"])
         apply_windows_chrome(self.root, t)
 
     def _bind_drag(self, widget: tk.Misc) -> None:
@@ -1127,14 +1104,25 @@ class PrayerWidgetApp:
 
         self.title_lbl = tk.Label(
             title_group,
-            text="Prayer & Quran",
-            font=(f_body, 10, "bold"),
+            text="Mihrab",
+            font=(f_disp, 11, "bold"),
             fg=t["accent_primary"],
             bg=t["bg_main"],
             cursor=DRAG_CURSOR,
         )
         self.title_lbl.pack(side="left")
         self._bind_drag(self.title_lbl)
+
+        self.subtitle_ar_lbl = tk.Label(
+            title_group,
+            text="· مِحراب",
+            font=(f_body, 9),
+            fg=t["accent_warm"],
+            bg=t["bg_main"],
+            cursor=DRAG_CURSOR,
+        )
+        self.subtitle_ar_lbl.pack(side="left", padx=(s(5), 0))
+        self._bind_drag(self.subtitle_ar_lbl)
 
         self.ctrl_frame = tk.Frame(self.header_frame, bg=t["bg_main"])
         self.ctrl_frame.pack(side="right")
@@ -1171,9 +1159,20 @@ class PrayerWidgetApp:
         )
         self.settings_btn.pack(side="left")
 
+        # 1.5 Mosque Skyline Banner (draggable)
+        self.mosque_banner = MosqueSkylineBanner(
+            self.outer,
+            theme=t,
+            height=s(64),
+            radius=s(14),
+            cursor=DRAG_CURSOR,
+        )
+        self.mosque_banner.pack(fill="x", pady=(s(10), s(6)))
+        self._bind_drag(self.mosque_banner)
+
         # 2. Clock & Date Block (draggable)
         self.clock_section = tk.Frame(self.outer, bg=t["bg_main"], cursor=DRAG_CURSOR)
-        self.clock_section.pack(fill="x", pady=(s(8), s(12)))
+        self.clock_section.pack(fill="x", pady=(s(2), s(10)))
         self._bind_drag(self.clock_section)
 
         self.clock_row = tk.Frame(self.clock_section, bg=t["bg_main"], cursor=DRAG_CURSOR)
@@ -1225,14 +1224,16 @@ class PrayerWidgetApp:
         )
         self._bind_drag(self.hijri_lbl)
 
-        # 3. Next Prayer Hero Card
-        self.hero_card = RoundedFrame(
+        # 3. Next Prayer Mihrab Arch Hero Card
+        self.hero_card = MihrabArchCard(
             self.outer,
             outer_bg=t["bg_main"],
             fill_bg=t["bg_elevated"],
             border_color=t["border_accent"],
+            arch_color=t["arch_stroke"],
+            gold_color=t["accent_warm"],
             radius=s(14),
-            pad_x=s(14),
+            pad_x=s(16),
             pad_y=s(12),
         )
         self.hero_card.pack(fill="x")
@@ -1622,7 +1623,9 @@ class PrayerWidgetApp:
         self.header_frame.configure(bg=t["bg_main"])
         self.ctrl_frame.configure(bg=t["bg_main"])
         self.title_lbl.configure(fg=t["accent_primary"], bg=t["bg_main"])
+        self.subtitle_ar_lbl.configure(fg=t["accent_warm"], bg=t["bg_main"])
         self.emblem_lbl.master.configure(bg=t["bg_main"])
+        self.mosque_banner.set_theme(t)
 
         self.theme_btn.set_text(t["short_label"])
         self.theme_btn.set_colors(t["bg_main"], t["btn_bg"], t["btn_hover"], t["fg_secondary"], t["border_subtle"])
@@ -1635,7 +1638,13 @@ class PrayerWidgetApp:
         self.date_lbl.configure(fg=t["fg_secondary"], bg=t["bg_main"])
         self.hijri_lbl.configure(fg=t["accent_primary"], bg=t["bg_main"])
 
-        self.hero_card.set_colors(t["bg_main"], t["bg_elevated"], t["border_accent"])
+        self.hero_card.set_colors(
+            t["bg_main"],
+            t["bg_elevated"],
+            t["border_accent"],
+            t["arch_stroke"],
+            t["accent_warm"],
+        )
         self.hero_top.configure(bg=t["bg_elevated"])
         self.hero_mid.configure(bg=t["bg_elevated"])
         self.next_badge_lbl.configure(bg=t["bg_elevated"])
@@ -1851,11 +1860,7 @@ class PrayerWidgetApp:
 
     def _style_inline_alert(self, alert: ActiveAlert) -> None:
         t = self._theme
-        if alert.kind == "missed_iqama":
-            strip_bg = t["alert_missed_bg"]
-            strip_border = t["alert_missed_accent"]
-            strip_txt = f"{alert.prayer} Iqama missed"
-        elif alert.kind == "iqama":
+        if alert.kind == "iqama":
             strip_bg = t["alert_iqama_bg"]
             strip_border = t["alert_iqama_accent"]
             strip_txt = f"{alert.prayer} Iqama — Starting now"
@@ -1875,39 +1880,31 @@ class PrayerWidgetApp:
 
     def _trigger_alert_ui_and_sound(self, alert: ActiveAlert, send_toast: bool = True) -> None:
         self._active_alert = alert
-        interval = float(self.config.get("beep_interval_sec", 3.0))
         live_adhan = self._station.supports_live_adhan
-        should_beep = self.radio_coordinator.on_alert_triggered(
+        should_play = self.radio_coordinator.on_alert_triggered(
             alert.kind,
             self.radio,
             live_adhan_matches_city=live_adhan,
         )
-        if should_beep:
+        if should_play:
             self.beeper.start(
                 mode=alert.kind,
-                interval_sec=interval,
                 use_live_radio_for_adhan=live_adhan,
             )
         else:
             self.beeper.stop()
 
         if send_toast:
-            if alert.kind == "missed_iqama":
-                send_windows_toast(
-                    f"Missed Iqama: {alert.prayer}",
-                    f"You missed {alert.prayer} Iqama ({alert.event_time.strftime('%I:%M %p').lstrip('0')}). Open widget to check in.",
-                    urgent=True,
-                )
-            elif alert.kind == "iqama":
+            time_str = alert.event_time.strftime("%I:%M %p").lstrip("0")
+            if alert.kind == "iqama":
                 send_windows_toast(
                     f"{alert.prayer} Iqama Time",
-                    f"{alert.prayer} Iqama is now ({alert.event_time.strftime('%I:%M %p').lstrip('0')}). Check in to stop chime.",
-                    urgent=True,
+                    f"{alert.prayer} Iqama is starting now ({time_str}).",
                 )
             else:
                 send_windows_toast(
                     f"{alert.prayer} Prayer Time (Adhan)",
-                    f"It is time for {alert.prayer} ({alert.event_time.strftime('%I:%M %p').lstrip('0')}). Check in to stop chime.",
+                    f"It is time for {alert.prayer} ({time_str}).",
                 )
 
         self._style_inline_alert(alert)
@@ -1956,7 +1953,7 @@ class PrayerWidgetApp:
 
             if w["is_prayer"]:
                 status_text = self.state_mgr.get_prayer_status_label(name)
-                is_passed = status_text in ("Passed", "Checked", "Missed (Ack)")
+                is_passed = status_text in ("Passed", "Done", "Checked")
                 w["name"].configure(fg=t["fg_secondary"] if is_passed and not is_next else t["fg_primary"])
                 w["adhan"].configure(fg=t["fg_muted"] if is_passed and not is_next else t["fg_primary"])
                 w["iqama"].configure(fg=t["fg_muted"] if is_passed and not is_next else t["accent_warm"])

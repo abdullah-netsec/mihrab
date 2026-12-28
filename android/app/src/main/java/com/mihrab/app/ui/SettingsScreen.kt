@@ -89,8 +89,6 @@ fun SettingsScreen(
     var methodKey by remember { mutableStateOf(initialConfig.method) }
     var madhhab by remember { mutableStateOf(initialConfig.madhhab) }
     var useAladhanApi by remember { mutableStateOf(initialConfig.useAladhanApi) }
-    var beepSecText by remember { mutableStateOf(initialConfig.beepIntervalSec.toString()) }
-    var graceMinText by remember { mutableStateOf(initialConfig.missedIqamaGraceMinutes.toString()) }
 
     val iqamaText = remember {
         mutableStateMapOf<String, String>().apply {
@@ -387,35 +385,12 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Alerts & Test Reminders
-            SettingsCard(palette = p, title = "Alerts & Behavior") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsTextField(
-                        palette = p,
-                        value = beepSecText,
-                        onValueChange = { beepSecText = it },
-                        label = "Chime every (s)",
-                        keyboardType = KeyboardType.Decimal,
-                        modifier = Modifier.weight(1f),
-                    )
-                    SettingsTextField(
-                        palette = p,
-                        value = graceMinText,
-                        onValueChange = { graceMinText = it },
-                        label = "Missed grace (m)",
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Test Reminders", color = p.fgSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(6.dp))
+            // 5. Test Alerts (Adhan & Iqama only)
+            SettingsCard(palette = p, title = "Test Alerts") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         Triple(AlertKind.ADHAN, "Test Adhan", p.alertAdhanBg to p.accentPrimary),
                         Triple(AlertKind.IQAMA, "Test Iqama", p.alertIqamaBg to p.accentWarm),
-                        Triple(AlertKind.MISSED_IQAMA, "Test Missed", p.alertMissedBg to p.accentGentleRose),
                     ).forEach { (kind, label, colors) ->
                         Button(
                             onClick = { onTestAlert(kind) },
@@ -427,7 +402,7 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -448,15 +423,13 @@ fun SettingsScreen(
                     onClick = {
                         val lat = latText.toDoubleOrNull()
                         val lon = lonText.toDoubleOrNull()
-                        val beep = beepSecText.toDoubleOrNull()
-                        val grace = graceMinText.toIntOrNull()
                         val parsedIqama = PRAYER_NAMES.associateWith { iqamaText[it]?.toIntOrNull() }
                         val parsedAdj = DISPLAY_NAMES.associateWith { adjText[it]?.toIntOrNull() }
 
-                        if (lat == null || lon == null || beep == null || grace == null ||
+                        if (lat == null || lon == null ||
                             parsedIqama.values.any { it == null } || parsedAdj.values.any { it == null }
                         ) {
-                            statusBanner = "Please enter valid numbers for coordinates, Iqama delays, and timings."
+                            statusBanner = "Please enter valid numbers for coordinates, Iqama delays, and offsets."
                             return@Button
                         }
 
@@ -471,8 +444,6 @@ fun SettingsScreen(
                                 useAladhanApi = useAladhanApi,
                                 iqamaMinutes = parsedIqama.mapValues { max(0, it.value ?: 15) },
                                 adjustments = parsedAdj.mapValues { it.value ?: 0 },
-                                beepIntervalSec = max(1.0, beep),
-                                missedIqamaGraceMinutes = max(1, grace),
                                 autoLocation = autoLocation,
                                 theme = selectedTheme,
                             ),

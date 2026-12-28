@@ -93,38 +93,40 @@ class PrayerCoreTest {
     }
 
     @Test
-    fun adhanIqamaAndMissedIqamaFlow() {
+    fun adhanAndIqamaFlowWithoutMissedEscalation() {
         val date = LocalDate.of(2026, 11, 27)
         val sched = makeSchedule(date)
         val sm = AlertStateManager(InMemoryKeyValueStore())
-        sm.markExpiredPastPrayersOnBoot(sched, ZonedDateTime.of(2026, 11, 27, 12, 1, 0, 0, riyadhZone), 5)
+        sm.markExpiredPastPrayersOnBoot(sched, ZonedDateTime.of(2026, 11, 27, 12, 1, 0, 0, riyadhZone))
 
-        val (active1, newly1) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 1, 0, 0, riyadhZone), 5)
+        val (active1, newly1) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 1, 0, 0, riyadhZone))
         assertNotNull(active1)
         assertEquals("Dhuhr", active1!!.prayer)
         assertEquals(AlertKind.ADHAN, active1.kind)
         assertEquals(1, newly1.size)
 
         sm.checkIn("Dhuhr", AlertKind.ADHAN)
-        val (active2, _) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 5, 0, 0, riyadhZone), 5)
+        val (active2, _) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 5, 0, 0, riyadhZone))
         assertNull(active2)
 
-        val (active3, newly3) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 15, 0, 0, riyadhZone), 5)
+        val (active3, newly3) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 15, 0, 0, riyadhZone))
         assertNotNull(active3)
         assertEquals("Dhuhr", active3!!.prayer)
         assertEquals(AlertKind.IQAMA, active3.kind)
         assertEquals(1, newly3.size)
 
-        val (active4, _) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 21, 0, 0, riyadhZone), 5)
+        // No missed_iqama escalation after 6 minutes
+        val (active4, newly4) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 21, 0, 0, riyadhZone))
         assertNotNull(active4)
         assertEquals("Dhuhr", active4!!.prayer)
-        assertEquals(AlertKind.MISSED_IQAMA, active4.kind)
-        assertEquals("Missed", sm.getPrayerStatusLabel("Dhuhr"))
+        assertEquals(AlertKind.IQAMA, active4.kind)
+        assertTrue(newly4.isEmpty())
+        assertEquals("Iqama", sm.getPrayerStatusLabel("Dhuhr"))
 
-        sm.checkIn("Dhuhr", AlertKind.MISSED_IQAMA)
-        val (active5, _) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 22, 0, 0, riyadhZone), 5)
+        sm.checkIn("Dhuhr", AlertKind.IQAMA)
+        val (active5, _) = sm.evaluate(sched, ZonedDateTime.of(2026, 11, 27, 12, 22, 0, 0, riyadhZone))
         assertNull(active5)
-        assertEquals("Ack", sm.getPrayerStatusLabel("Dhuhr"))
+        assertEquals("Done", sm.getPrayerStatusLabel("Dhuhr"))
     }
 
     @Test
@@ -161,16 +163,14 @@ class PrayerCoreTest {
 
         assertFalse(sm.checkIn("Fajr", AlertKind.ADHAN))
         assertFalse(sm.checkIn("Fajr", AlertKind.IQAMA))
-        assertFalse(sm.checkIn("Fajr", AlertKind.MISSED_IQAMA))
         assertEquals("Upcoming", sm.getPrayerStatusLabel("Fajr"))
 
         // Simulate stale manually-checked state persisted for a boot-expired prayer
         val evening = ZonedDateTime.of(2026, 11, 27, 20, 40, 0, 0, riyadhZone)
-        sm.markExpiredPastPrayersOnBoot(todaySched, evening, 5)
+        sm.markExpiredPastPrayersOnBoot(todaySched, evening)
         sm.prayers.getValue("Fajr").apply {
             adhanCheckedIn = true
             iqamaCheckedIn = true
-            missedIqamaAck = true
         }
         sm.save()
 

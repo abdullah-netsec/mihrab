@@ -108,46 +108,47 @@ class TestAlertStateMachine(unittest.TestCase):
         iqama = {name: adhan[name] + dt.timedelta(minutes=15) for name in PRAYER_NAMES}
         return DayPrayerSchedule(date=d, adhan=adhan, iqama=iqama)
 
-    def test_adhan_iqama_and_missed_iqama_flow(self) -> None:
+    def test_adhan_and_iqama_flow_without_missed_escalation(self) -> None:
         d = dt.date(2026, 11, 27)
         tz = dt.timezone(dt.timedelta(hours=3))
         sched = self._make_schedule(d)
 
         with tempfile.TemporaryDirectory() as tmp:
             sm = AlertStateManager(Path(tmp) / "state.json")
-            sm.mark_expired_past_prayers_on_boot(sched, dt.datetime(2026, 11, 27, 12, 1, tzinfo=tz), grace_minutes=5)
+            sm.mark_expired_past_prayers_on_boot(sched, dt.datetime(2026, 11, 27, 12, 1, tzinfo=tz))
 
             # At 12:01 -> Dhuhr Adhan triggers
-            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 1, tzinfo=tz), grace_minutes=5)
+            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 1, tzinfo=tz))
             self.assertIsNotNone(active)
             assert active is not None
             self.assertEqual((active.prayer, active.kind), ("Dhuhr", "adhan"))
             self.assertEqual(len(newly), 1)
 
-            # User checks in for Adhan -> active clears
+            # User dismisses Adhan -> active clears
             sm.check_in("Dhuhr", "adhan")
-            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 5, tzinfo=tz), grace_minutes=5)
+            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 5, tzinfo=tz))
             self.assertIsNone(active)
 
             # At 12:15 -> Dhuhr Iqama triggers
-            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 15, tzinfo=tz), grace_minutes=5)
+            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 15, tzinfo=tz))
             self.assertIsNotNone(active)
             assert active is not None
             self.assertEqual((active.prayer, active.kind), ("Dhuhr", "iqama"))
             self.assertEqual(len(newly), 1)
 
-            # User does NOT check in for Iqama -> at 12:21 (past 5 min grace), Missed Iqama triggers
-            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 21, tzinfo=tz), grace_minutes=5)
+            # Even 6 minutes after Iqama (12:21), NO missed_iqama escalation fires
+            active, newly = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 21, tzinfo=tz))
             self.assertIsNotNone(active)
             assert active is not None
-            self.assertEqual((active.prayer, active.kind), ("Dhuhr", "missed_iqama"))
-            self.assertEqual(sm.get_prayer_status_label("Dhuhr"), "MISSED!")
+            self.assertEqual((active.prayer, active.kind), ("Dhuhr", "iqama"))
+            self.assertEqual(newly, [])
+            self.assertEqual(sm.get_prayer_status_label("Dhuhr"), "Iqama")
 
-            # Acknowledge missed Iqama -> clears active alert
-            sm.check_in("Dhuhr", "missed_iqama")
-            active, _ = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 22, tzinfo=tz), grace_minutes=5)
+            # Dismiss Iqama -> clears active alert and marks Done
+            sm.check_in("Dhuhr", "iqama")
+            active, _ = sm.evaluate(sched, dt.datetime(2026, 11, 27, 12, 22, tzinfo=tz))
             self.assertIsNone(active)
-            self.assertEqual(sm.get_prayer_status_label("Dhuhr"), "Missed (Ack)")
+            self.assertEqual(sm.get_prayer_status_label("Dhuhr"), "Done")
 
     def test_boot_expiration_skips_old_prayers(self) -> None:
         d = dt.date(2026, 11, 27)
@@ -175,21 +176,18 @@ class TestAlertStateMachine(unittest.TestCase):
             # Untriggered prayer cannot be checked in prematurely
             self.assertFalse(sm.check_in("Fajr", "adhan"))
             self.assertFalse(sm.check_in("Fajr", "iqama"))
-            self.assertFalse(sm.check_in("Fajr", "missed_iqama"))
             self.assertEqual(sm.get_prayer_status_label("Fajr"), "Upcoming")
 
             # Stale manually-checked state on expired_on_boot prayer is sanitized on load
-            sm.mark_expired_past_prayers_on_boot(sched, dt.datetime(2026, 11, 27, 19, 40, tzinfo=tz), grace_minutes=5)
+            sm.mark_expired_past_prayers_on_boot(sched, dt.datetime(2026, 11, 27, 19, 40, tzinfo=tz))
             raw = json.loads(state_path.read_text(encoding="utf-8"))
             raw["prayers"]["Fajr"]["adhan_checked_in"] = True
             raw["prayers"]["Fajr"]["iqama_checked_in"] = True
-            raw["prayers"]["Fajr"]["missed_iqama_ack"] = True
             state_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
 
             reloaded = AlertStateManager(state_path)
             self.assertEqual(reloaded.get_prayer_status_label("Fajr"), "Passed")
             self.assertFalse(reloaded.prayers["Fajr"]["iqama_checked_in"])
-            self.assertFalse(reloaded.prayers["Fajr"]["missed_iqama_ack"])
 
 
 class TestThemeAndProgress(unittest.TestCase):
@@ -573,17 +571,13 @@ class TestRadioAlertCoordinator(unittest.TestCase):
         finally:
             radio.stop(wait=True)
 
-    def test_iqama_escalation_pauses_and_resumes(self) -> None:
+    def test_iqama_pauses_and_resumes_radio(self) -> None:
         radio = self._make_playing_radio(muted=False)
         coord = RadioAlertCoordinator()
         try:
             self.assertTrue(coord.on_alert_triggered("iqama", radio))
             self.assertTrue(coord.paused_for_alert)
             self.assertEqual(radio.state, RADIO_STATE_STOPPED)
-
-            # Escalation to missed_iqama must keep paused_for_alert set
-            self.assertTrue(coord.on_alert_triggered("missed_iqama", radio))
-            self.assertTrue(coord.paused_for_alert)
 
             self.assertTrue(coord.on_alert_cleared(radio))
             self.assertFalse(coord.paused_for_alert)
@@ -662,7 +656,7 @@ class TestCrossPlatformHelpers(unittest.TestCase):
         self.assertIn(startup_label(), ("Start with Windows", "Start at Login", "Start on Login"))
 
     def test_chime_wav_synthesis(self) -> None:
-        for mode in ("adhan", "iqama", "missed_iqama"):
+        for mode in ("adhan", "iqama"):
             wav_path = _ensure_chime_wav(mode)
             self.assertTrue(wav_path.is_file())
             self.assertGreater(wav_path.stat().st_size, 44)

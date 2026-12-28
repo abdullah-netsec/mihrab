@@ -36,7 +36,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val shouldSuppress = when (kind) {
             AlertKind.ADHAN -> st?.adhanCheckedIn == true
             AlertKind.IQAMA -> st?.iqamaCheckedIn == true
-            AlertKind.MISSED_IQAMA -> st?.iqamaCheckedIn == true || st?.missedIqamaAck == true
         }
         if (shouldSuppress) return
 
@@ -46,14 +45,12 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
     companion object {
         private const val CH_ADHAN = "mihrab_adhan"
         private const val CH_IQAMA = "mihrab_iqama"
-        private const val CH_MISSED = "mihrab_missed"
 
         fun ensureChannels(context: Context) {
             val mgr = context.getSystemService(NotificationManager::class.java) ?: return
             val specs = listOf(
                 Triple(CH_ADHAN, "Adhan Alerts", NotificationManager.IMPORTANCE_HIGH),
                 Triple(CH_IQAMA, "Iqama Reminders", NotificationManager.IMPORTANCE_HIGH),
-                Triple(CH_MISSED, "Missed Iqama Alerts", NotificationManager.IMPORTANCE_HIGH),
             )
             for ((id, name, importance) in specs) {
                 if (mgr.getNotificationChannel(id) == null) {
@@ -72,20 +69,15 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             val mgr = context.getSystemService(NotificationManager::class.java) ?: return
 
             val (channelId, title, body) = when (kind) {
-                AlertKind.MISSED_IQAMA -> Triple(
-                    CH_MISSED,
-                    "Missed Iqama: $prayer",
-                    "You missed $prayer Iqama${if (formattedTime.isNotEmpty()) " ($formattedTime)" else ""}. Open Mihrab to acknowledge.",
-                )
                 AlertKind.IQAMA -> Triple(
                     CH_IQAMA,
                     "$prayer Iqama Time",
-                    "$prayer Iqama is now${if (formattedTime.isNotEmpty()) " ($formattedTime)" else ""}. Open Mihrab to check in.",
+                    "$prayer Iqama is starting now${if (formattedTime.isNotEmpty()) " ($formattedTime)" else ""}.",
                 )
                 AlertKind.ADHAN -> Triple(
                     CH_ADHAN,
                     "$prayer Prayer Time (Adhan)",
-                    "It is time for $prayer${if (formattedTime.isNotEmpty()) " ($formattedTime)" else ""}. Open Mihrab to check in.",
+                    "It is time for $prayer${if (formattedTime.isNotEmpty()) " ($formattedTime)" else ""}.",
                 )
             }
 

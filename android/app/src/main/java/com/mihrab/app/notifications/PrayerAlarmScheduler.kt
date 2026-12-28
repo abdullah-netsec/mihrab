@@ -26,13 +26,11 @@ object PrayerAlarmScheduler {
         now: ZonedDateTime = ZonedDateTime.now(),
     ) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
-        val graceMinutes = max(1, config.missedIqamaGraceMinutes)
 
         PRAYER_NAMES.forEachIndexed { prayerIdx, prayer ->
             val st = stateManager.prayers[prayer]
             val adhanTime = schedule.adhan[prayer]
             val iqamaTime = schedule.iqama[prayer]
-            val missedTime = iqamaTime?.plusMinutes(graceMinutes.toLong())
 
             scheduleOrCancel(
                 context = context,
@@ -54,17 +52,15 @@ object PrayerAlarmScheduler {
                 shouldSchedule = iqamaTime != null && iqamaTime.isAfter(now) && st?.iqamaCheckedIn != true,
             )
 
+            // Cancel any legacy missed-iqama alarm from earlier versions
             scheduleOrCancel(
                 context = context,
                 alarmManager = alarmManager,
                 requestCode = prayerIdx * 10 + 3,
                 prayer = prayer,
-                kind = AlertKind.MISSED_IQAMA,
-                triggerAt = missedTime,
-                shouldSchedule = missedTime != null &&
-                    missedTime.isAfter(now) &&
-                    st?.iqamaCheckedIn != true &&
-                    st?.missedIqamaAck != true,
+                kind = AlertKind.IQAMA,
+                triggerAt = null,
+                shouldSchedule = false,
             )
         }
     }

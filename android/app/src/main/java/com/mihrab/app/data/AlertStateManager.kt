@@ -49,8 +49,6 @@ class AlertStateManager(private val store: KeyValueStore) {
                         adhanCheckedIn = item.optBoolean("adhan_checked_in", false),
                         iqamaTriggered = item.optBoolean("iqama_triggered", false),
                         iqamaCheckedIn = item.optBoolean("iqama_checked_in", false),
-                        missedIqamaTriggered = item.optBoolean("missed_iqama_triggered", false),
-                        missedIqamaAck = item.optBoolean("missed_iqama_ack", false),
                         expiredOnBoot = item.optBoolean("expired_on_boot", false),
                     )
                 } else {
@@ -71,12 +69,10 @@ class AlertStateManager(private val store: KeyValueStore) {
                 st.expiredOnBoot &&
                 !st.adhanTriggered &&
                 !st.iqamaTriggered &&
-                !st.missedIqamaTriggered &&
-                (st.adhanCheckedIn || st.iqamaCheckedIn || st.missedIqamaAck)
+                (st.adhanCheckedIn || st.iqamaCheckedIn)
             ) {
                 st.adhanCheckedIn = false
                 st.iqamaCheckedIn = false
-                st.missedIqamaAck = false
                 sanitized = true
             }
         }
@@ -93,8 +89,6 @@ class AlertStateManager(private val store: KeyValueStore) {
                     .put("adhan_checked_in", st.adhanCheckedIn)
                     .put("iqama_triggered", st.iqamaTriggered)
                     .put("iqama_checked_in", st.iqamaCheckedIn)
-                    .put("missed_iqama_triggered", st.missedIqamaTriggered)
-                    .put("missed_iqama_ack", st.missedIqamaAck)
                     .put("expired_on_boot", st.expiredOnBoot),
             )
         }
@@ -121,14 +115,14 @@ class AlertStateManager(private val store: KeyValueStore) {
     fun markExpiredPastPrayersOnBoot(
         schedule: DayPrayerSchedule,
         now: ZonedDateTime,
-        graceMinutes: Int,
+        graceMinutes: Int = 5,
     ) {
         ensureDate(schedule.date)
         var changed = false
         for (name in PRAYER_NAMES) {
             val st = prayers.getValue(name)
-            if (st.adhanTriggered || st.iqamaTriggered || st.missedIqamaTriggered) continue
-            val iqamaEnd = schedule.iqama.getValue(name).plusMinutes((graceMinutes + 30).toLong())
+            if (st.adhanTriggered || st.iqamaTriggered) continue
+            val iqamaEnd = schedule.iqama.getValue(name).plusMinutes((max(1, graceMinutes) + 15).toLong())
             if (now.isAfter(iqamaEnd)) {
                 st.expiredOnBoot = true
                 changed = true
@@ -145,6 +139,7 @@ class AlertStateManager(private val store: KeyValueStore) {
         ensureDate(schedule.date)
         val newlyTriggered = mutableListOf<ActiveAlert>()
         var changed = false
+        val iqamaWindowMinutes = (max(1, graceMinutes) + 10).toLong()
 
         for (name in PRAYER_NAMES) {
             val st = prayers.getValue(name)
@@ -152,7 +147,6 @@ class AlertStateManager(private val store: KeyValueStore) {
 
             val adhanT = schedule.adhan.getValue(name)
             val iqamaT = schedule.iqama.getValue(name)
-            val missedT = iqamaT.plusMinutes(max(1, graceMinutes).toLong())
 
             if (!now.isBefore(adhanT) && !st.adhanTriggered) {
                 st.adhanTriggered = true
@@ -165,34 +159,26 @@ class AlertStateManager(private val store: KeyValueStore) {
             if (!now.isBefore(iqamaT) && !st.iqamaTriggered) {
                 st.iqamaTriggered = true
                 changed = true
-                if (now.isBefore(missedT) && !st.iqamaCheckedIn) {
+                if (now.isBefore(iqamaT.plusMinutes(iqamaWindowMinutes)) && !st.iqamaCheckedIn) {
                     newlyTriggered.add(ActiveAlert(name, AlertKind.IQAMA, iqamaT))
-                }
-            }
-
-            if (!now.isBefore(missedT) && !st.iqamaCheckedIn && !st.missedIqamaTriggered) {
-                st.missedIqamaTriggered = true
-                changed = true
-                if (!st.missedIqamaAck) {
-                    newlyTriggered.add(ActiveAlert(name, AlertKind.MISSED_IQAMA, iqamaT))
                 }
             }
         }
 
         if (changed) save()
-        return getActiveAlert(schedule) to newlyTriggered
+        return getActiveAlert(schedule, now) to newlyTriggered
     }
 
-    fun getActiveAlert(schedule: DayPrayerSchedule): ActiveAlert? {
+    fun getActiveAlert(schedule: DayPrayerSchedule, now: ZonedDateTime? = null): ActiveAlert? {
         ensureDate(schedule.date)
         for (name in PRAYER_NAMES.asReversed()) {
             val st = prayers.getValue(name)
             if (st.expiredOnBoot) continue
-            if (st.missedIqamaTriggered && !st.missedIqamaAck && !st.iqamaCheckedIn) {
-                return ActiveAlert(name, AlertKind.MISSED_IQAMA, schedule.iqama.getValue(name))
-            }
-            if (st.iqamaTriggered && !st.iqamaCheckedIn && !st.missedIqamaAck) {
-                return ActiveAlert(name, AlertKind.IQAMA, schedule.iqama.getValue(name))
+            if (st.iqamaTriggered && !st.iqamaCheckedIn) {
+                val iqamaT = schedule.iqama.getValue(name)
+                if (now == null || !now.isAfter(iqamaT.plusMinutes(20))) {
+                    return ActiveAlert(name, AlertKind.IQAMA, iqamaT)
+                }
             }
             if (st.adhanTriggered && !st.adhanCheckedIn && !st.iqamaTriggered) {
                 return ActiveAlert(name, AlertKind.ADHAN, schedule.adhan.getValue(name))
@@ -213,11 +199,6 @@ class AlertStateManager(private val store: KeyValueStore) {
                 st.adhanCheckedIn = true
                 st.iqamaCheckedIn = true
             }
-            AlertKind.MISSED_IQAMA -> {
-                if (!st.missedIqamaTriggered) return false
-                st.adhanCheckedIn = true
-                st.missedIqamaAck = true
-            }
         }
         save()
         return true
@@ -226,9 +207,7 @@ class AlertStateManager(private val store: KeyValueStore) {
     fun getPrayerStatusLabel(prayer: String): String {
         val st = prayers[prayer] ?: return "Upcoming"
         return when {
-            st.iqamaCheckedIn -> "Checked"
-            st.missedIqamaTriggered && !st.missedIqamaAck -> "Missed"
-            st.missedIqamaAck -> "Ack"
+            st.iqamaCheckedIn -> "Done"
             st.iqamaTriggered -> "Iqama"
             st.adhanCheckedIn -> "Adhan OK"
             st.adhanTriggered -> "Adhan"

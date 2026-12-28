@@ -103,14 +103,14 @@ class PrayerAlertController(private val context: Context) {
             }
             val rawPlayed = tryPlayLocalAdhanMp3()
             if (rawPlayed || !isActive) return@launch
-            playRepeatingChimes(AlertKind.ADHAN, intervalSec)
+            playSingleChime(AlertKind.ADHAN)
         }
     }
 
-    private fun startChimeLoop(kind: AlertKind, intervalSec: Double) {
+    private fun startChimeLoop(kind: AlertKind, @Suppress("UNUSED_PARAMETER") intervalSec: Double) {
         stopSoundOnly()
         alertJob = scope.launch {
-            playRepeatingChimes(kind, intervalSec)
+            playSingleChime(kind)
         }
     }
 
@@ -191,17 +191,9 @@ class PrayerAlertController(private val context: Context) {
         }
     }
 
-    private suspend fun playRepeatingChimes(kind: AlertKind, intervalSec: Double) {
-        val effectiveSec = if (kind == AlertKind.MISSED_IQAMA) {
-            max(1.2, intervalSec * 0.55)
-        } else {
-            max(1.0, intervalSec)
-        }
+    private suspend fun playSingleChime(kind: AlertKind) {
         val pcm = synthesizePatternPcm(kind)
-        while (scope.isActive) {
-            playPcmOnce(pcm)
-            delay((effectiveSec * 1000.0).roundToInt().toLong())
-        }
+        playPcmOnce(pcm)
     }
 
     private suspend fun playPcmOnce(pcm: ShortArray) = withContext(Dispatchers.IO) {
@@ -246,12 +238,11 @@ class PrayerAlertController(private val context: Context) {
 
     private fun synthesizePatternPcm(kind: AlertKind): ShortArray {
         val (notes, gapMs) = when (kind) {
-            AlertKind.MISSED_IQAMA -> listOf(1650 to 180, 950 to 180, 1650 to 180, 950 to 180, 1800 to 260) to 60
-            AlertKind.IQAMA -> listOf(988 to 160, 1319 to 160, 1568 to 240) to 70
-            AlertKind.ADHAN -> listOf(880 to 180, 1175 to 260) to 80
+            AlertKind.IQAMA -> listOf(523 to 220, 659 to 320) to 80
+            AlertKind.ADHAN -> listOf(440 to 220, 587 to 300) to 80
         }
         val sr = 44100
-        val fadeSamples = (sr * 0.012).roundToInt()
+        val fadeSamples = (sr * 0.018).roundToInt()
         val gapSamples = (sr * gapMs) / 1000
         val totalSamples = notes.sumOf { (sr * it.second) / 1000 } + gapSamples * max(0, notes.size - 1)
         val out = ShortArray(totalSamples)
@@ -260,10 +251,11 @@ class PrayerAlertController(private val context: Context) {
             val (freq, durMs) = pair
             val nSamples = (sr * durMs) / 1000
             for (i in 0 until nSamples) {
-                var env = 1.0
-                if (i < fadeSamples) env = i.toDouble() / fadeSamples
-                else if (i > nSamples - fadeSamples) env = max(0.0, (nSamples - i).toDouble() / fadeSamples)
-                val v = (14000.0 * env * sin(2.0 * PI * freq * i / sr)).roundToInt()
+                val t = i.toDouble() / sr
+                var env = kotlin.math.exp(-3.5 * t)
+                if (i < fadeSamples) env *= i.toDouble() / fadeSamples
+                else if (i > nSamples - fadeSamples) env *= max(0.0, (nSamples - i).toDouble() / fadeSamples)
+                val v = (9500.0 * env * sin(2.0 * PI * freq * t)).roundToInt()
                 out[cursor++] = min(Short.MAX_VALUE.toInt(), max(Short.MIN_VALUE.toInt(), v)).toShort()
             }
             if (idx < notes.size - 1) {

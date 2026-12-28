@@ -25,124 +25,142 @@ THEME_ORDER = ["misty_sage", "warm_linen", "twilight_mist"]
 
 THEMES: dict[str, dict] = {
     "misty_sage": {
-        "label": "Misty Sage",
-        "short_label": "Sage",
+        "label": "Emerald Dome",
+        "short_label": "Emerald",
         "is_dark": True,
-        "swatch": ("#181F1D", "#86B8A2", "#D6B889"),
-        "bg_main": "#181F1D",
-        "bg_surface": "#202926",
-        "bg_surface_alt": "#25302C",
-        "bg_elevated": "#26332F",
-        "bg_active_row": "#24352F",
-        "border_subtle": "#2E3C37",
-        "border_accent": "#4B6A5E",
-        "fg_primary": "#E6ECE8",
-        "fg_secondary": "#A9B8B1",
-        "fg_muted": "#83948C",
+        "swatch": ("#15201D", "#86B8A2", "#DFC08A"),
+        "bg_main": "#15201D",
+        "bg_surface": "#1C2925",
+        "bg_surface_alt": "#22312C",
+        "bg_elevated": "#21322C",
+        "bg_active_row": "#21362F",
+        "border_subtle": "#2B3D37",
+        "border_accent": "#4F7465",
+        "fg_primary": "#EAEFE9",
+        "fg_secondary": "#ABBDB5",
+        "fg_muted": "#889B92",
         "accent_primary": "#86B8A2",
-        "accent_warm": "#D6B889",
+        "accent_warm": "#DFC08A",
         "accent_dawn": "#93B5C6",
         "accent_gentle_rose": "#D89592",
-        "pill_sage_bg": "#243A32",
-        "pill_warm_bg": "#382F22",
+        "pill_sage_bg": "#213A31",
+        "pill_warm_bg": "#382F21",
         "pill_rose_bg": "#3B2628",
-        "pill_muted_bg": "#28322E",
-        "alert_adhan_bg": "#1E332C",
+        "pill_muted_bg": "#25322E",
+        "alert_adhan_bg": "#1B332B",
         "alert_adhan_accent": "#86B8A2",
-        "alert_iqama_bg": "#332B1F",
-        "alert_iqama_accent": "#D6B889",
+        "alert_iqama_bg": "#332B1E",
+        "alert_iqama_accent": "#DFC08A",
         "alert_missed_bg": "#382325",
         "alert_missed_accent": "#D89592",
-        "btn_bg": "#293531",
-        "btn_hover": "#33423D",
-        "btn_fg": "#DCE6E0",
+        "btn_bg": "#25342F",
+        "btn_hover": "#30433D",
+        "btn_fg": "#DFE9E3",
         "btn_primary_bg": "#76A891",
         "btn_primary_hover": "#88B8A2",
-        "btn_primary_fg": "#131A17",
-        "input_bg": "#151B19",
-        "input_border": "#32413C",
+        "btn_primary_fg": "#111A17",
+        "input_bg": "#121B18",
+        "input_border": "#2F413B",
         "input_focus": "#76A891",
-        "track_bg": "#2F3E39",
+        "track_bg": "#2C3E38",
+        "sky_top": "#101B18",
+        "sky_bottom": "#1C2D27",
+        "dome_fill": "#15231E",
+        "dome_outline": "#598373",
+        "arch_stroke": "#567B6C",
+        "star_color": "#DFC08A",
     },
     "warm_linen": {
-        "label": "Warm Linen",
-        "short_label": "Linen",
+        "label": "Sandstone",
+        "short_label": "Sandstone",
         "is_dark": False,
-        "swatch": ("#F4F1EA", "#3B6956", "#7C5929"),
-        "bg_main": "#F4F1EA",
-        "bg_surface": "#ECE7DD",
-        "bg_surface_alt": "#E4DDD0",
-        "bg_elevated": "#E3EBE5",
-        "bg_active_row": "#DCE8E0",
-        "border_subtle": "#D8D1C4",
-        "border_accent": "#98B5A5",
-        "fg_primary": "#2B3430",
-        "fg_secondary": "#505D57",
-        "fg_muted": "#5F6B65",
-        "accent_primary": "#3B6956",
-        "accent_warm": "#7C5929",
-        "accent_dawn": "#466C82",
+        "swatch": ("#F5F0E6", "#2F6652", "#8A6228"),
+        "bg_main": "#F5F0E6",
+        "bg_surface": "#EDE6D9",
+        "bg_surface_alt": "#E5DCCB",
+        "bg_elevated": "#E5ECE6",
+        "bg_active_row": "#DCE7DF",
+        "border_subtle": "#D6CCB9",
+        "border_accent": "#8EAE9C",
+        "fg_primary": "#26312C",
+        "fg_secondary": "#4B5A53",
+        "fg_muted": "#5C6963",
+        "accent_primary": "#2F6652",
+        "accent_warm": "#825B24",
+        "accent_dawn": "#446A80",
         "accent_gentle_rose": "#934542",
-        "pill_sage_bg": "#D7E5DC",
-        "pill_warm_bg": "#EAE0CE",
+        "pill_sage_bg": "#D5E5DC",
+        "pill_warm_bg": "#EBE0CC",
         "pill_rose_bg": "#EAD8D7",
-        "pill_muted_bg": "#E1DBD0",
-        "alert_adhan_bg": "#DDE9E2",
-        "alert_adhan_accent": "#3B6956",
-        "alert_iqama_bg": "#EFE5D4",
-        "alert_iqama_accent": "#7C5929",
+        "pill_muted_bg": "#E2DACB",
+        "alert_adhan_bg": "#DCE9E1",
+        "alert_adhan_accent": "#2F6652",
+        "alert_iqama_bg": "#EFE4D0",
+        "alert_iqama_accent": "#825B24",
         "alert_missed_bg": "#EEDDDD",
         "alert_missed_accent": "#934542",
-        "btn_bg": "#E2DCD0",
-        "btn_hover": "#D7CFC0",
-        "btn_fg": "#2B3430",
-        "btn_primary_bg": "#426F5C",
-        "btn_primary_hover": "#365E4D",
-        "btn_primary_fg": "#F7F5F0",
-        "input_bg": "#FAF8F4",
-        "input_border": "#CFC7B8",
-        "input_focus": "#426F5C",
-        "track_bg": "#CFDCD4",
+        "btn_bg": "#E3DACB",
+        "btn_hover": "#D7CCB8",
+        "btn_fg": "#26312C",
+        "btn_primary_bg": "#366B57",
+        "btn_primary_hover": "#2B5948",
+        "btn_primary_fg": "#F7F4EC",
+        "input_bg": "#FAF7F1",
+        "input_border": "#CEC4B2",
+        "input_focus": "#366B57",
+        "track_bg": "#CEDCD4",
+        "sky_top": "#EFE7D6",
+        "sky_bottom": "#E3DAC7",
+        "dome_fill": "#D4C9B3",
+        "dome_outline": "#6E8E7C",
+        "arch_stroke": "#87A594",
+        "star_color": "#9B7436",
     },
     "twilight_mist": {
-        "label": "Twilight Mist",
-        "short_label": "Twilight",
+        "label": "Qibla Night",
+        "short_label": "Night",
         "is_dark": True,
-        "swatch": ("#1B1E26", "#90B7C7", "#D6BC8D"),
-        "bg_main": "#1B1E26",
-        "bg_surface": "#232732",
-        "bg_surface_alt": "#282D3A",
-        "bg_elevated": "#272F3D",
-        "bg_active_row": "#27313D",
-        "border_subtle": "#313746",
-        "border_accent": "#546A7D",
-        "fg_primary": "#E6E8EE",
-        "fg_secondary": "#A9B1C0",
-        "fg_muted": "#858FA3",
-        "accent_primary": "#90B7C7",
-        "accent_warm": "#D6BC8D",
+        "swatch": ("#161A26", "#90B8CE", "#DFC28C"),
+        "bg_main": "#161A26",
+        "bg_surface": "#1E2332",
+        "bg_surface_alt": "#242A3C",
+        "bg_elevated": "#232B3E",
+        "bg_active_row": "#232E40",
+        "border_subtle": "#2D3448",
+        "border_accent": "#526C86",
+        "fg_primary": "#E9ECF2",
+        "fg_secondary": "#ACB5C7",
+        "fg_muted": "#8894AA",
+        "accent_primary": "#90B8CE",
+        "accent_warm": "#DFC28C",
         "accent_dawn": "#A7A2C9",
         "accent_gentle_rose": "#D9979C",
-        "pill_sage_bg": "#24343E",
-        "pill_warm_bg": "#363024",
+        "pill_sage_bg": "#213240",
+        "pill_warm_bg": "#362F22",
         "pill_rose_bg": "#3B282E",
-        "pill_muted_bg": "#2B303D",
-        "alert_adhan_bg": "#20303A",
-        "alert_adhan_accent": "#90B7C7",
-        "alert_iqama_bg": "#332D22",
-        "alert_iqama_accent": "#D6BC8D",
+        "pill_muted_bg": "#272D3E",
+        "alert_adhan_bg": "#1D2E3B",
+        "alert_adhan_accent": "#90B8CE",
+        "alert_iqama_bg": "#332C20",
+        "alert_iqama_accent": "#DFC28C",
         "alert_missed_bg": "#372429",
         "alert_missed_accent": "#D9979C",
-        "btn_bg": "#2B313F",
-        "btn_hover": "#353D4E",
-        "btn_fg": "#DFE3EC",
-        "btn_primary_bg": "#7FA9BA",
-        "btn_primary_hover": "#91B9C9",
-        "btn_primary_fg": "#151921",
-        "input_bg": "#171A21",
-        "input_border": "#343B4B",
-        "input_focus": "#7FA9BA",
-        "track_bg": "#333C4D",
+        "btn_bg": "#272D3F",
+        "btn_hover": "#31394F",
+        "btn_fg": "#E1E6F0",
+        "btn_primary_bg": "#7DA9C0",
+        "btn_primary_hover": "#91BACE",
+        "btn_primary_fg": "#121620",
+        "input_bg": "#131621",
+        "input_border": "#30384C",
+        "input_focus": "#7DA9C0",
+        "track_bg": "#2E384D",
+        "sky_top": "#101420",
+        "sky_bottom": "#1F273B",
+        "dome_fill": "#161B29",
+        "dome_outline": "#6483A0",
+        "arch_stroke": "#56728C",
+        "star_color": "#DFC28C",
     },
 }
 
@@ -290,6 +308,446 @@ def _render_rounded_rect_photo(
     )
     resized = img.resize((max(1, width), max(1, height)), Image.Resampling.LANCZOS)
     return ImageTk.PhotoImage(resized)
+
+
+def create_mosque_emblem_photo(
+    size: int,
+    fg_hex: str,
+    gold_hex: str,
+    bg_hex: Optional[str] = None,
+):
+    """Render an antialiased mosque dome + crescent emblem PhotoImage."""
+    if not HAS_PIL:
+        return None
+    ss = 4
+    s = max(16, size * ss)
+    bg_rgba = _hex_to_rgba(bg_hex, 255) if bg_hex else (0, 0, 0, 0)
+    img = Image.new("RGBA", (s, s), bg_rgba)
+    draw = ImageDraw.Draw(img)
+    fg = _hex_to_rgba(fg_hex, 255)
+    gold = _hex_to_rgba(gold_hex, 255)
+
+    # Base terrace
+    draw.rounded_rectangle(
+        [round(s * 0.14), round(s * 0.72), round(s * 0.86), round(s * 0.90)],
+        radius=max(2, round(s * 0.05)),
+        fill=fg,
+    )
+    # Central mosque dome (pointed onion-arch silhouette)
+    draw.pieslice(
+        [round(s * 0.22), round(s * 0.34), round(s * 0.78), round(s * 1.02)],
+        start=180,
+        end=360,
+        fill=fg,
+    )
+    # Dome apex peak
+    draw.polygon(
+        [
+            (round(s * 0.50), round(s * 0.22)),
+            (round(s * 0.34), round(s * 0.44)),
+            (round(s * 0.66), round(s * 0.44)),
+        ],
+        fill=fg,
+    )
+    # Left & right slender minarets
+    for mx in (0.17, 0.83):
+        x0 = round(s * (mx - 0.045))
+        x1 = round(s * (mx + 0.045))
+        draw.rectangle([x0, round(s * 0.42), x1, round(s * 0.88)], fill=fg)
+        draw.polygon(
+            [
+                (round(s * mx), round(s * 0.30)),
+                (x0, round(s * 0.43)),
+                (x1, round(s * 0.43)),
+            ],
+            fill=fg,
+        )
+    # Golden spire & crescent finial at apex
+    draw.line(
+        [(round(s * 0.50), round(s * 0.12)), (round(s * 0.50), round(s * 0.24))],
+        fill=gold,
+        width=max(2, round(s * 0.04)),
+    )
+    cr = max(3, round(s * 0.075))
+    cx, cy = round(s * 0.50), round(s * 0.11)
+    draw.ellipse([cx - cr, cy - cr, cx + cr, cy + cr], fill=gold)
+    # Tiny inner doorway arch cutout
+    arch_col = bg_rgba if bg_hex else (0, 0, 0, 0)
+    draw.pieslice(
+        [round(s * 0.41), round(s * 0.64), round(s * 0.59), round(s * 0.90)],
+        start=180,
+        end=360,
+        fill=arch_col,
+    )
+    draw.rectangle(
+        [round(s * 0.41), round(s * 0.76), round(s * 0.59), round(s * 0.90)],
+        fill=arch_col,
+    )
+
+    resized = img.resize((size, size), Image.Resampling.LANCZOS)
+    return ImageTk.PhotoImage(resized)
+
+
+def _lerp_rgb(c1: tuple[int, int, int, int], c2: tuple[int, int, int, int], t: float) -> tuple[int, int, int, int]:
+    t = max(0.0, min(1.0, t))
+    return (
+        int(round(c1[0] + (c2[0] - c1[0]) * t)),
+        int(round(c1[1] + (c2[1] - c1[1]) * t)),
+        int(round(c1[2] + (c2[2] - c1[2]) * t)),
+        255,
+    )
+
+
+class MosqueSkylineBanner(tk.Canvas):
+    """Antialiased mosque skyline silhouette with central dome, twin minarets, and stars."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        theme: dict,
+        height: int = 64,
+        radius: int = 14,
+        cursor: str = "",
+    ) -> None:
+        self._theme = theme
+        self._height = max(44, int(height))
+        self._radius = radius
+        self._photo = None
+        self._last_key: Optional[tuple] = None
+        super().__init__(
+            parent,
+            height=self._height,
+            bg=theme["bg_main"],
+            bd=0,
+            highlightthickness=0,
+            cursor=cursor,
+        )
+        self.bind("<Configure>", self._on_configure)
+
+    def _on_configure(self, _event: tk.Event) -> None:
+        self._draw()
+
+    def set_theme(self, theme: dict) -> None:
+        self._theme = theme
+        self.configure(bg=theme["bg_main"])
+        self._last_key = None
+        self._draw()
+
+    def _draw(self) -> None:
+        w = self.winfo_width()
+        h = self._height
+        if w <= 8 or h <= 8:
+            return
+        t = self._theme
+        key = (
+            w,
+            h,
+            t["bg_main"],
+            t["sky_top"],
+            t["sky_bottom"],
+            t["dome_fill"],
+            t["dome_outline"],
+            t["star_color"],
+            t["is_dark"],
+        )
+        if key == self._last_key:
+            return
+        self._last_key = key
+        self.delete("all")
+
+        if not HAS_PIL:
+            self.create_rectangle(0, 0, w, h, fill=t["sky_bottom"], outline=t["border_subtle"])
+            return
+
+        ss = 4
+        sw, sh = w * ss, h * ss
+        r_ss = min(self._radius * ss, sh // 2)
+
+        # Build gradient sky inside rounded rectangle mask
+        sky = Image.new("RGBA", (sw, sh), _hex_to_rgba(t["sky_bottom"], 255))
+        sdraw = ImageDraw.Draw(sky)
+        c_top = _hex_to_rgba(t["sky_top"], 255)
+        c_bot = _hex_to_rgba(t["sky_bottom"], 255)
+        steps = max(16, h)
+        for i in range(steps):
+            y0 = round(i * sh / steps)
+            y1 = round((i + 1) * sh / steps)
+            sdraw.rectangle([0, y0, sw, y1], fill=_lerp_rgb(c_top, c_bot, i / max(1, steps - 1)))
+
+        star_rgba = _hex_to_rgba(t["star_color"], 210 if t["is_dark"] else 130)
+        outline_rgba = _hex_to_rgba(t["dome_outline"], 255)
+        dome_rgba = _hex_to_rgba(t["dome_fill"], 255)
+
+        # Subtle stars (dark themes) or soft horizon glow (light theme)
+        if t["is_dark"]:
+            star_coords = [
+                (0.08, 0.24, 1.8),
+                (0.16, 0.16, 1.3),
+                (0.29, 0.22, 1.6),
+                (0.38, 0.14, 1.2),
+                (0.62, 0.15, 1.3),
+                (0.71, 0.23, 1.7),
+                (0.84, 0.17, 1.4),
+                (0.92, 0.26, 1.8),
+            ]
+            for sx, sy, sr in star_coords:
+                px, py, rad = round(sw * sx), round(sh * sy), max(2, round(sr * ss * 0.65))
+                sdraw.ellipse([px - rad, py - rad, px + rad, py + rad], fill=star_rgba)
+        else:
+            # Soft warm sun arc behind the dome
+            cx_sun, cy_sun = round(sw * 0.50), round(sh * 0.62)
+            rad_sun = round(sh * 0.44)
+            glow = _hex_to_rgba(t["accent_warm"], 36)
+            sdraw.ellipse([cx_sun - rad_sun, cy_sun - rad_sun, cx_sun + rad_sun, cy_sun + rad_sun], fill=glow)
+
+        # Crescent moon floating quietly in upper-right sky
+        mcx, mcy = round(sw * 0.87), round(sh * 0.26)
+        mr = max(4, round(sh * 0.105))
+        sdraw.ellipse([mcx - mr, mcy - mr, mcx + mr, mcy + mr], fill=star_rgba)
+        sdraw.ellipse(
+            [mcx - mr + round(mr * 0.55), mcy - mr - round(mr * 0.25), mcx + mr + round(mr * 0.45), mcy + mr - round(mr * 0.35)],
+            fill=_lerp_rgb(c_top, c_bot, 0.26),
+        )
+
+        # Ground terrace
+        base_y = round(sh * 0.82)
+        sdraw.rectangle([0, base_y, sw, sh], fill=dome_rgba)
+
+        # Side smaller domes
+        for d_cx in (0.31, 0.69):
+            dx = round(sw * d_cx)
+            dr_w = round(sw * 0.085)
+            dr_h = round(sh * 0.28)
+            sdraw.pieslice(
+                [dx - dr_w, base_y - dr_h, dx + dr_w, base_y + dr_h],
+                start=180,
+                end=360,
+                fill=dome_rgba,
+                outline=outline_rgba,
+                width=max(2, ss),
+            )
+            # Small finial
+            sdraw.line(
+                [(dx, base_y - dr_h - round(sh * 0.07)), (dx, base_y - dr_h)],
+                fill=star_rgba,
+                width=max(2, ss),
+            )
+
+        # Twin slender minarets
+        for m_cx in (0.17, 0.83):
+            mx = round(sw * m_cx)
+            mw = max(4, round(sw * 0.016))
+            m_top = round(sh * 0.26)
+            bal_y = round(sh * 0.44)
+            # Shaft
+            sdraw.rectangle(
+                [mx - mw, m_top + round(sh * 0.12), mx + mw, sh],
+                fill=dome_rgba,
+                outline=outline_rgba,
+                width=max(2, ss),
+            )
+            # Balcony gallery
+            sdraw.rounded_rectangle(
+                [mx - round(mw * 1.65), bal_y, mx + round(mw * 1.65), bal_y + round(sh * 0.065)],
+                radius=max(2, ss),
+                fill=dome_rgba,
+                outline=outline_rgba,
+                width=max(2, ss),
+            )
+            # Pointed spire cap
+            sdraw.polygon(
+                [
+                    (mx, m_top),
+                    (mx - mw, m_top + round(sh * 0.14)),
+                    (mx + mw, m_top + round(sh * 0.14)),
+                ],
+                fill=dome_rgba,
+                outline=outline_rgba,
+            )
+            # Finial dot
+            fr = max(2, round(ss * 1.1))
+            sdraw.ellipse([mx - fr, m_top - fr * 2, mx + fr, m_top], fill=star_rgba)
+
+        # Grand central dome (Mihrab centerpiece)
+        cx = sw // 2
+        cd_w = round(sw * 0.145)
+        cd_h = round(sh * 0.44)
+        dome_top = base_y - cd_h
+        sdraw.pieslice(
+            [cx - cd_w, dome_top, cx + cd_w, base_y + cd_h],
+            start=180,
+            end=360,
+            fill=dome_rgba,
+            outline=outline_rgba,
+            width=max(2, round(ss * 1.2)),
+        )
+        # Pointed dome crown
+        sdraw.polygon(
+            [
+                (cx, dome_top - round(sh * 0.09)),
+                (cx - round(cd_w * 0.48), dome_top + round(cd_h * 0.24)),
+                (cx + round(cd_w * 0.48), dome_top + round(cd_h * 0.24)),
+            ],
+            fill=dome_rgba,
+        )
+        # Central golden spire + crescent finial
+        finial_top = dome_top - round(sh * 0.20)
+        sdraw.line(
+            [(cx, finial_top), (cx, dome_top - round(sh * 0.07))],
+            fill=star_rgba,
+            width=max(2, round(ss * 1.2)),
+        )
+        f_r = max(3, round(ss * 1.8))
+        sdraw.ellipse([cx - f_r, finial_top - f_r, cx + f_r, finial_top + f_r], fill=star_rgba)
+
+        # Warm glowing arched windows along the central sanctuary base
+        win_col = _hex_to_rgba(t["accent_warm"], 175 if t["is_dark"] else 120)
+        for offset_x in (-0.06, 0.0, 0.06):
+            wx = round(cx + sw * offset_x)
+            ww = max(3, round(sw * 0.014))
+            wh = round(sh * 0.12)
+            wy = base_y + round(sh * 0.03)
+            sdraw.pieslice([wx - ww, wy - wh // 2, wx + ww, wy + wh // 2], start=180, end=360, fill=win_col)
+            sdraw.rectangle([wx - ww, wy, wx + ww, wy + wh // 2], fill=win_col)
+
+        # Clip to rounded card & add subtle border
+        mask = Image.new("L", (sw, sh), 0)
+        mdraw = ImageDraw.Draw(mask)
+        mdraw.rounded_rectangle([0, 0, sw - 1, sh - 1], radius=r_ss, fill=255)
+
+        out = Image.new("RGBA", (sw, sh), _hex_to_rgba(t["bg_main"], 255))
+        out.paste(sky, (0, 0), mask)
+        odraw = ImageDraw.Draw(out)
+        odraw.rounded_rectangle(
+            [0, 0, sw - 1, sh - 1],
+            radius=r_ss,
+            outline=_hex_to_rgba(t["border_accent"], 255),
+            width=ss,
+        )
+
+        resized = out.resize((w, h), Image.Resampling.LANCZOS)
+        self._photo = ImageTk.PhotoImage(resized)
+        self.create_image(0, 0, anchor="nw", image=self._photo)
+
+
+class MihrabArchCard(tk.Frame):
+    """Hero card framed with a subtle Islamic Mihrab pointed-arch filigree border."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        outer_bg: str,
+        fill_bg: str,
+        border_color: str,
+        arch_color: str,
+        gold_color: str,
+        radius: int = 14,
+        pad_x: int = 16,
+        pad_y: int = 14,
+    ) -> None:
+        super().__init__(parent, bg=outer_bg, bd=0, highlightthickness=0)
+        self._outer_bg = outer_bg
+        self._fill_bg = fill_bg
+        self._border_color = border_color
+        self._arch_color = arch_color
+        self._gold_color = gold_color
+        self._radius = radius
+        self._bg_photo = None
+        self._last_key: Optional[tuple] = None
+
+        self._canvas = tk.Canvas(self, bg=outer_bg, bd=0, highlightthickness=0)
+        self._canvas.place(x=0, y=0, relwidth=1, relheight=1)
+
+        self.body = tk.Frame(self, bg=fill_bg, bd=0, highlightthickness=0)
+        self.body.pack(fill="both", expand=True, padx=pad_x, pady=(pad_y + 4, pad_y))
+        self.body.lift()
+
+        self.bind("<Configure>", self._on_configure)
+
+    def _on_configure(self, event: tk.Event) -> None:
+        self._redraw(event.width, event.height)
+
+    def set_colors(
+        self,
+        outer_bg: str,
+        fill_bg: str,
+        border_color: str,
+        arch_color: str,
+        gold_color: str,
+    ) -> None:
+        self._outer_bg = outer_bg
+        self._fill_bg = fill_bg
+        self._border_color = border_color
+        self._arch_color = arch_color
+        self._gold_color = gold_color
+        self._last_key = None
+        self.configure(bg=outer_bg)
+        self._canvas.configure(bg=outer_bg)
+        self.body.configure(bg=fill_bg)
+        self._redraw(self.winfo_width(), self.winfo_height())
+
+    def _redraw(self, w: int, h: int) -> None:
+        if w <= 4 or h <= 4:
+            return
+        key = (w, h, self._outer_bg, self._fill_bg, self._border_color, self._arch_color, self._gold_color, self._radius)
+        if key == self._last_key:
+            return
+        self._last_key = key
+        self._canvas.delete("bg")
+
+        if not HAS_PIL:
+            self._canvas.create_rectangle(0, 0, w - 1, h - 1, fill=self._fill_bg, outline=self._border_color, tags="bg")
+            return
+
+        ss = 4
+        sw, sh = w * ss, h * ss
+        r_ss = max(2, min(self._radius * ss, min(sw, sh) // 2))
+        img = Image.new("RGBA", (sw, sh), _hex_to_rgba(self._outer_bg, 255))
+        draw = ImageDraw.Draw(img)
+
+        # Base rounded card
+        draw.rounded_rectangle(
+            [0, 0, sw - 1, sh - 1],
+            radius=r_ss,
+            fill=_hex_to_rgba(self._fill_bg, 255),
+            outline=_hex_to_rgba(self._border_color, 255),
+            width=ss,
+        )
+
+        # Subtle pointed Mihrab arch filigree across the top
+        arch_rgba = _hex_to_rgba(self._arch_color, 130)
+        gold_rgba = _hex_to_rgba(self._gold_color, 185)
+        inset = round(6 * ss)
+        apex_x = sw // 2
+        apex_y = inset + round(2 * ss)
+        shoulder_y = inset + round(14 * ss)
+
+        # Left & right gentle ogee/pointed arch curves meeting at apex
+        draw.line(
+            [
+                (inset, sh - inset),
+                (inset, shoulder_y),
+                (round(sw * 0.28), inset + round(6 * ss)),
+                (apex_x, apex_y),
+                (round(sw * 0.72), inset + round(6 * ss)),
+                (sw - inset, shoulder_y),
+                (sw - inset, sh - inset),
+            ],
+            fill=arch_rgba,
+            width=max(2, round(ss * 0.9)),
+            joint="curve",
+        )
+
+        # Small golden diamond ornament at the arch apex
+        d = max(3, round(3.2 * ss))
+        draw.polygon(
+            [(apex_x, apex_y - d), (apex_x + d, apex_y), (apex_x, apex_y + d), (apex_x - d, apex_y)],
+            fill=gold_rgba,
+        )
+
+        resized = img.resize((w, h), Image.Resampling.LANCZOS)
+        self._bg_photo = ImageTk.PhotoImage(resized)
+        self._canvas.create_image(0, 0, anchor="nw", image=self._bg_photo, tags="bg")
 
 
 def create_crescent_photo(size: int, fg_hex: str, bg_hex: Optional[str] = None):

@@ -16,13 +16,13 @@ class ActiveAlert:
     """Represents the highest-priority unacknowledged alert."""
 
     prayer: str
-    kind: str  # "adhan" | "iqama" | "missed_iqama"
+    kind: str  # "adhan" | "iqama"
     event_time: dt.datetime
     is_test: bool = False
 
 
 class AlertStateManager:
-    """Tracks daily Adhan/Iqama check-ins and determines active alerts."""
+    """Tracks daily Adhan/Iqama alerts and acknowledgements."""
 
     def __init__(self, state_path: Path):
         self.state_path = state_path
@@ -37,8 +37,6 @@ class AlertStateManager:
                 "adhan_checked_in": False,
                 "iqama_triggered": False,
                 "iqama_checked_in": False,
-                "missed_iqama_triggered": False,
-                "missed_iqama_ack": False,
                 "expired_on_boot": False,
             }
             for name in PRAYER_NAMES
@@ -62,16 +60,13 @@ class AlertStateManager:
                 st.get("expired_on_boot")
                 and not st.get("adhan_triggered")
                 and not st.get("iqama_triggered")
-                and not st.get("missed_iqama_triggered")
                 and (
                     st.get("adhan_checked_in")
                     or st.get("iqama_checked_in")
-                    or st.get("missed_iqama_ack")
                 )
             ):
                 st["adhan_checked_in"] = False
                 st["iqama_checked_in"] = False
-                st["missed_iqama_ack"] = False
                 sanitized = True
         if sanitized:
             self.save()
@@ -100,16 +95,16 @@ class AlertStateManager:
         self,
         schedule: DayPrayerSchedule,
         now: dt.datetime,
-        grace_minutes: int,
+        grace_minutes: int = 5,
     ) -> None:
-        """Avoid alarming for prayers that ended long before the app started."""
+        """Avoid alarming for prayers that already passed before the app started."""
         self.ensure_date(schedule.date)
         changed = False
         for name in PRAYER_NAMES:
             st = self.prayers[name]
-            if st["adhan_triggered"] or st["iqama_triggered"] or st["missed_iqama_triggered"]:
+            if st.get("adhan_triggered") or st.get("iqama_triggered"):
                 continue
-            iqama_end = schedule.iqama[name] + dt.timedelta(minutes=grace_minutes + 30)
+            iqama_end = schedule.iqama[name] + dt.timedelta(minutes=max(1, grace_minutes) + 15)
             if now > iqama_end:
                 st["expired_on_boot"] = True
                 changed = True
@@ -124,11 +119,13 @@ class AlertStateManager:
     ) -> tuple[Optional[ActiveAlert], list[ActiveAlert]]:
         """
         Update state for `now` and return:
-          (active_alert_needing_checkin, newly_triggered_alerts)
+          (active_alert, newly_triggered_alerts)
+        Only triggers Adhan and Iqama — no missed-Iqama escalation.
         """
         self.ensure_date(schedule.date)
         newly_triggered: list[ActiveAlert] = []
         changed = False
+        iqama_window = dt.timedelta(minutes=max(1, grace_minutes) + 10)
 
         for name in PRAYER_NAMES:
             st = self.prayers[name]
@@ -137,53 +134,48 @@ class AlertStateManager:
 
             adhan_t = schedule.adhan[name]
             iqama_t = schedule.iqama[name]
-            missed_t = iqama_t + dt.timedelta(minutes=max(1, grace_minutes))
 
             # 1. Adhan window
-            if now >= adhan_t and not st["adhan_triggered"]:
+            if now >= adhan_t and not st.get("adhan_triggered"):
                 st["adhan_triggered"] = True
                 changed = True
-                if now < iqama_t and not st["adhan_checked_in"]:
+                if now < iqama_t and not st.get("adhan_checked_in"):
                     newly_triggered.append(ActiveAlert(name, "adhan", adhan_t))
 
             # 2. Iqama window
-            if now >= iqama_t and not st["iqama_triggered"]:
+            if now >= iqama_t and not st.get("iqama_triggered"):
                 st["iqama_triggered"] = True
                 changed = True
-                if now < missed_t and not st["iqama_checked_in"]:
+                if now < iqama_t + iqama_window and not st.get("iqama_checked_in"):
                     newly_triggered.append(ActiveAlert(name, "iqama", iqama_t))
-
-            # 3. Missed Iqama window
-            if now >= missed_t and not st["iqama_checked_in"] and not st["missed_iqama_triggered"]:
-                st["missed_iqama_triggered"] = True
-                changed = True
-                if not st["missed_iqama_ack"]:
-                    newly_triggered.append(ActiveAlert(name, "missed_iqama", iqama_t))
 
         if changed:
             self.save()
 
-        active = self.get_active_alert(schedule)
+        active = self.get_active_alert(schedule, now=now)
         return active, newly_triggered
 
-    def get_active_alert(self, schedule: DayPrayerSchedule) -> Optional[ActiveAlert]:
-        """Return the most urgent unacknowledged alert, if any."""
+    def get_active_alert(
+        self,
+        schedule: DayPrayerSchedule,
+        now: Optional[dt.datetime] = None,
+    ) -> Optional[ActiveAlert]:
+        """Return the most recent active Adhan or Iqama alert, if any."""
         self.ensure_date(schedule.date)
-        # Priority: missed_iqama > iqama > adhan (check latest prayer first)
         for name in reversed(PRAYER_NAMES):
             st = self.prayers[name]
             if st.get("expired_on_boot"):
                 continue
-            if st["missed_iqama_triggered"] and not st["missed_iqama_ack"] and not st["iqama_checked_in"]:
-                return ActiveAlert(name, "missed_iqama", schedule.iqama[name])
-            if st["iqama_triggered"] and not st["iqama_checked_in"] and not st["missed_iqama_ack"]:
-                return ActiveAlert(name, "iqama", schedule.iqama[name])
-            if st["adhan_triggered"] and not st["adhan_checked_in"] and not st["iqama_triggered"]:
+            if st.get("iqama_triggered") and not st.get("iqama_checked_in"):
+                # Auto-expire banner once the prayer window is well past
+                if now is None or now <= schedule.iqama[name] + dt.timedelta(minutes=20):
+                    return ActiveAlert(name, "iqama", schedule.iqama[name])
+            if st.get("adhan_triggered") and not st.get("adhan_checked_in") and not st.get("iqama_triggered"):
                 return ActiveAlert(name, "adhan", schedule.adhan[name])
         return None
 
     def check_in(self, prayer: str, kind: str) -> bool:
-        """Mark an alert as seen/checked in only if that alert phase has triggered."""
+        """Mark an Adhan or Iqama alert as acknowledged."""
         if prayer not in self.prayers:
             return False
         st = self.prayers[prayer]
@@ -196,11 +188,6 @@ class AlertStateManager:
                 return False
             st["adhan_checked_in"] = True
             st["iqama_checked_in"] = True
-        elif kind == "missed_iqama":
-            if not st.get("missed_iqama_triggered"):
-                return False
-            st["adhan_checked_in"] = True
-            st["missed_iqama_ack"] = True
         else:
             return False
         self.save()
@@ -210,17 +197,13 @@ class AlertStateManager:
         """Return short UI status for a prayer row."""
         st = self.prayers.get(prayer, {})
         if st.get("iqama_checked_in"):
-            return "Checked"
-        if st.get("missed_iqama_triggered") and not st.get("missed_iqama_ack"):
-            return "MISSED!"
-        if st.get("missed_iqama_ack"):
-            return "Missed (Ack)"
+            return "Done"
         if st.get("iqama_triggered"):
-            return "Iqama!"
+            return "Iqama"
         if st.get("adhan_checked_in"):
             return "Adhan OK"
         if st.get("adhan_triggered"):
-            return "Adhan!"
+            return "Adhan"
         if st.get("expired_on_boot"):
             return "Passed"
         return "Upcoming"
