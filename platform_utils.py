@@ -13,7 +13,7 @@ from typing import Optional
 
 APP_NAME = "Mihrab"
 APP_ID = "com.mihrab.app"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
