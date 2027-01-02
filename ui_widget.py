@@ -6,10 +6,11 @@ import datetime as dt
 import threading
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import Callable, Dict, Optional
 
 from alert_state import ActiveAlert, AlertStateManager
+from islamic_content import DailyHadith, DailyVerse, get_daily_hadith, get_daily_verse
 from notifier import BeepAlarmController, send_windows_toast
 from platform_utils import (
     IS_MACOS,
@@ -364,6 +365,7 @@ class SettingsDialog(tk.Toplevel):
         self._icon_photo = None
 
         self.selected_theme_var = tk.StringVar(value=self.config_data.get("theme", parent._theme_key))
+        self.language_var = tk.StringVar(value=str(self.config_data.get("language", "en")))
 
         self.title("Prayer Widget Settings")
         self.configure(bg=self.theme["bg_main"])
@@ -550,6 +552,22 @@ class SettingsDialog(tk.Toplevel):
             self._theme_cards[key] = (tile, sw_lbl, name_lbl)
         self._refresh_theme_cards()
 
+        lang_row = tk.Frame(app_card.body, bg=t["bg_surface"])
+        lang_row.pack(fill="x", pady=(s(10), 0))
+        tk.Label(lang_row, text="Language", bg=t["bg_surface"], fg=t["fg_secondary"], font=(self._fonts["body"], 9)).pack(side="left", padx=(0, s(10)))
+        self._lang_keys = ["en", "ar"]
+        self.lang_combo = ttk.Combobox(
+            lang_row,
+            values=["English", "العربية"],
+            state="readonly",
+            style="Calm.TCombobox",
+            font=(self._fonts["body"], 9),
+            width=14,
+        )
+        cur_lang = self.language_var.get()
+        self.lang_combo.current(self._lang_keys.index(cur_lang) if cur_lang in self._lang_keys else 0)
+        self.lang_combo.pack(side="left")
+
         # 2. Location
         loc_card = self._make_card(left_col, "Location")
         loc_card.pack(fill="x", pady=(0, s(10)))
@@ -735,10 +753,44 @@ class SettingsDialog(tk.Toplevel):
             self._make_entry(iq_grid, iv, width=6, justify="center").grid(row=idx, column=1, padx=s(8), pady=s(3))
             self._make_entry(iq_grid, av, width=6, justify="center").grid(row=idx, column=2, padx=(s(8), 0), pady=s(3))
 
-        # 5. Behavior & Startup
-        al_card = self._make_card(right_col, "Behavior & Startup")
+        # 5. Behavior, Adhan Voice & Startup
+        al_card = self._make_card(right_col, "Adhan Voice & Behavior")
         al_card.pack(fill="x", pady=(0, s(10)))
         ab = al_card.body
+
+        voice_row = tk.Frame(ab, bg=t["bg_surface"])
+        voice_row.pack(fill="x", pady=(0, s(8)))
+        tk.Label(voice_row, text="Adhan Voice", bg=t["bg_surface"], fg=t["fg_secondary"], font=(self._fonts["body"], 9)).pack(anchor="w")
+
+        self._voice_keys = ["default", "custom"]
+        voice_labels = [
+            "Default Adhan (Recorded)",
+            "Custom Audio File (.mp3 / .wav)",
+        ]
+        cur_voice = str(self.config_data.get("adhan_voice", "default"))
+        v_idx = self._voice_keys.index(cur_voice) if cur_voice in self._voice_keys else 0
+        self.voice_combo = ttk.Combobox(voice_row, values=voice_labels, state="readonly", style="Calm.TCombobox", font=(self._fonts["body"], 9))
+        self.voice_combo.current(v_idx)
+        self.voice_combo.pack(fill="x", pady=(s(4), s(6)))
+
+        custom_row = tk.Frame(voice_row, bg=t["bg_surface"])
+        custom_row.pack(fill="x")
+        self.custom_adhan_var = tk.StringVar(value=str(self.config_data.get("adhan_custom_path", "")))
+        self._make_entry(custom_row, self.custom_adhan_var, width=22).pack(side="left", fill="x", expand=True, padx=(0, s(6)))
+        SoftButton(
+            custom_row,
+            text="Browse",
+            command=self._browse_adhan_file,
+            font=(self._fonts["body"], 8, "bold"),
+            outer_bg=t["bg_surface"],
+            bg=t["btn_bg"],
+            hover_bg=t["btn_hover"],
+            fg=t["btn_fg"],
+            border_color=t["border_subtle"],
+            padx=s(10),
+            pady=s(4),
+            radius=s(8),
+        ).pack(side="right")
 
         self.topmost_var = tk.BooleanVar(value=bool(self.config_data.get("always_on_top", True)))
         self.startup_var = tk.BooleanVar(value=is_windows_startup_enabled())
@@ -900,6 +952,16 @@ class SettingsDialog(tk.Toplevel):
         if rec_method in self._method_keys:
             self.method_combo.current(self._method_keys.index(rec_method))
 
+    def _browse_adhan_file(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self,
+            title="Select Adhan Audio File",
+            filetypes=[("Audio Files", "*.mp3 *.wav *.ogg *.m4a"), ("All Files", "*.*")],
+        )
+        if path:
+            self.custom_adhan_var.set(path)
+            self.voice_combo.current(self._voice_keys.index("custom"))
+
     def _create_desktop_icon(self) -> None:
         ok, msg = create_desktop_shortcut(self.main_script)
         if ok:
@@ -932,6 +994,9 @@ class SettingsDialog(tk.Toplevel):
                 "always_on_top": self.topmost_var.get(),
                 "auto_location": self.auto_location_var.get(),
                 "theme": self.selected_theme_var.get(),
+                "language": self._lang_keys[self.lang_combo.current()],
+                "adhan_voice": self._voice_keys[self.voice_combo.current()],
+                "adhan_custom_path": self.custom_adhan_var.get().strip(),
             }
         )
         set_windows_startup(self.startup_var.get(), self.main_script)
@@ -966,6 +1031,8 @@ class PrayerWidgetApp:
         self.beeper = BeepAlarmController(
             quran_radio_url=self._station.url if self._station.supports_live_adhan else None,
         )
+        self._apply_adhan_voice_config()
+        self._refresh_daily_content_async()
 
         init_vol = int(self.config.get("radio_volume", 75))
         init_muted = bool(self.config.get("radio_muted", False))
@@ -1568,6 +1635,147 @@ class PrayerWidgetApp:
 
         self._refresh_radio_ui()
 
+        # 5.7 Daily Verse & Hadith Card (QuranEnc & HadeethEnc)
+        self._daily_verse: Optional[DailyVerse] = None
+        self._daily_hadith: Optional[DailyHadith] = None
+        self._hadith_expanded = False
+
+        self.daily_card = RoundedFrame(
+            self.outer,
+            outer_bg=t["bg_main"],
+            fill_bg=t["bg_surface"],
+            border_color=t["border_subtle"],
+            radius=s(14),
+            pad_x=s(14),
+            pad_y=s(10),
+        )
+        self.daily_card.pack(fill="x", pady=(0, s(10)))
+        db = self.daily_card.body
+
+        self.verse_hdr_lbl = tk.Label(
+            db,
+            text="Verse of the Day",
+            font=(f_body, 9, "bold"),
+            fg=t["accent_primary"],
+            bg=t["bg_surface"],
+            anchor="w",
+        )
+        self.verse_hdr_lbl.pack(fill="x")
+
+        self.verse_ar_lbl = tk.Label(
+            db,
+            text="",
+            font=(f_disp, 11),
+            fg=t["fg_primary"],
+            bg=t["bg_surface"],
+            wraplength=s(360),
+            justify="right",
+            anchor="e",
+        )
+        self.verse_ar_lbl.pack(fill="x", pady=(s(4), s(2)))
+
+        self.verse_tr_lbl = tk.Label(
+            db,
+            text="Loading…",
+            font=(f_body, 9),
+            fg=t["fg_secondary"],
+            bg=t["bg_surface"],
+            wraplength=s(360),
+            justify="left",
+            anchor="w",
+        )
+        self.verse_tr_lbl.pack(fill="x")
+
+        self.verse_src_lbl = tk.Label(
+            db,
+            text="",
+            font=(f_body, 7),
+            fg=t["fg_muted"],
+            bg=t["bg_surface"],
+            anchor="w",
+        )
+        self.verse_src_lbl.pack(fill="x", pady=(s(2), s(6)))
+
+        self.daily_div = tk.Frame(db, bg=t["border_subtle"], height=1)
+        self.daily_div.pack(fill="x", pady=(0, s(6)))
+
+        hadith_hdr_row = tk.Frame(db, bg=t["bg_surface"])
+        hadith_hdr_row.pack(fill="x")
+        self.hadith_hdr_row = hadith_hdr_row
+
+        self.hadith_hdr_lbl = tk.Label(
+            hadith_hdr_row,
+            text="Hadith of the Day",
+            font=(f_body, 9, "bold"),
+            fg=t["accent_warm"],
+            bg=t["bg_surface"],
+            anchor="w",
+        )
+        self.hadith_hdr_lbl.pack(side="left")
+
+        self.hadith_more_btn = SoftButton(
+            hadith_hdr_row,
+            text="More",
+            command=self._toggle_hadith_explanation,
+            font=(f_body, 7, "bold"),
+            outer_bg=t["bg_surface"],
+            bg=t["btn_bg"],
+            hover_bg=t["btn_hover"],
+            fg=t["btn_fg"],
+            border_color=t["border_subtle"],
+            padx=s(8),
+            pady=s(2),
+            radius=s(7),
+        )
+        self.hadith_more_btn.pack(side="right")
+
+        self.hadith_txt_lbl = tk.Label(
+            db,
+            text="Loading…",
+            font=(f_body, 9),
+            fg=t["fg_primary"],
+            bg=t["bg_surface"],
+            wraplength=s(360),
+            justify="left",
+            anchor="w",
+        )
+        self.hadith_txt_lbl.pack(fill="x", pady=(s(3), s(2)))
+
+        self.hadith_meta_lbl = tk.Label(
+            db,
+            text="",
+            font=(f_body, 7),
+            fg=t["fg_muted"],
+            bg=t["bg_surface"],
+            wraplength=s(360),
+            justify="left",
+            anchor="w",
+        )
+        self.hadith_meta_lbl.pack(fill="x")
+
+        self.hadith_exp_lbl = tk.Label(
+            db,
+            text="",
+            font=(f_body, 8),
+            fg=t["fg_secondary"],
+            bg=t["bg_surface"],
+            wraplength=s(360),
+            justify="left",
+            anchor="w",
+        )
+
+        self.hadith_src_lbl = tk.Label(
+            db,
+            text="",
+            font=(f_body, 7),
+            fg=t["fg_muted"],
+            bg=t["bg_surface"],
+            anchor="w",
+        )
+        self.hadith_src_lbl.pack(fill="x", pady=(s(2), 0))
+
+        self._refresh_daily_content_async()
+
         # 6. Quiet Footer
         self.footer_frame = tk.Frame(self.outer, bg=t["bg_main"])
         self.footer_frame.pack(fill="x", pady=(0, s(2)))
@@ -1663,6 +1871,20 @@ class PrayerWidgetApp:
         self.footer_frame.configure(bg=t["bg_main"])
         self.loc_lbl.configure(fg=t["fg_muted"], bg=t["bg_main"])
         self.pin_lbl.configure(fg=t["fg_muted"], bg=t["bg_main"])
+
+        self.daily_card.set_colors(t["bg_main"], t["bg_surface"], t["border_subtle"])
+        self.hadith_hdr_row.configure(bg=t["bg_surface"])
+        self.daily_div.configure(bg=t["border_subtle"])
+        self.verse_hdr_lbl.configure(fg=t["accent_primary"], bg=t["bg_surface"])
+        self.verse_ar_lbl.configure(fg=t["fg_primary"], bg=t["bg_surface"])
+        self.verse_tr_lbl.configure(fg=t["fg_secondary"], bg=t["bg_surface"])
+        self.verse_src_lbl.configure(fg=t["fg_muted"], bg=t["bg_surface"])
+        self.hadith_hdr_lbl.configure(fg=t["accent_warm"], bg=t["bg_surface"])
+        self.hadith_more_btn.set_colors(t["bg_surface"], t["btn_bg"], t["btn_hover"], t["btn_fg"], t["border_subtle"])
+        self.hadith_txt_lbl.configure(fg=t["fg_primary"], bg=t["bg_surface"])
+        self.hadith_meta_lbl.configure(fg=t["fg_muted"], bg=t["bg_surface"])
+        self.hadith_exp_lbl.configure(fg=t["fg_secondary"], bg=t["bg_surface"])
+        self.hadith_src_lbl.configure(fg=t["fg_muted"], bg=t["bg_surface"])
 
         if self._active_alert is not None:
             self._style_inline_alert(self._active_alert)
@@ -1878,9 +2100,73 @@ class PrayerWidgetApp:
             t["btn_primary_fg"],
         )
 
+    def _toggle_hadith_explanation(self) -> None:
+        self._hadith_expanded = not self._hadith_expanded
+        is_ar = str(self.config.get("language", "en")) == "ar"
+        if self._hadith_expanded and self._daily_hadith and self._daily_hadith.explanation:
+            self.hadith_exp_lbl.configure(text=self._daily_hadith.explanation)
+            self.hadith_exp_lbl.pack(fill="x", pady=(self._s(4), self._s(2)), before=self.hadith_src_lbl)
+            self.hadith_more_btn.set_text("إخفاء" if is_ar else "Less")
+        else:
+            self.hadith_exp_lbl.pack_forget()
+            self.hadith_more_btn.set_text("المزيد" if is_ar else "More")
+        self._resize_to_fit()
+
+    def _refresh_daily_content_async(self) -> None:
+        lang = str(self.config.get("language", "en"))
+
+        def _worker() -> None:
+            verse = get_daily_verse(lang=lang)
+            hadith = get_daily_hadith(lang=lang)
+            if self._closing:
+                return
+            try:
+                self.root.after(0, lambda: self._apply_daily_content(lang, verse, hadith))
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_daily_content(self, lang: str, verse: DailyVerse, hadith: DailyHadith) -> None:
+        if self._closing:
+            return
+        self._daily_verse = verse
+        self._daily_hadith = hadith
+        is_ar = lang == "ar"
+        justify = "right" if is_ar else "left"
+        anchor = "e" if is_ar else "w"
+
+        self.verse_hdr_lbl.configure(text="آية اليوم" if is_ar else "Verse of the Day", anchor=anchor)
+        self.verse_ar_lbl.configure(text=f"{verse.arabic_text} ({verse.surah}:{verse.ayah})")
+        self.verse_tr_lbl.configure(text=verse.translation_text, justify=justify, anchor=anchor)
+        self.verse_src_lbl.configure(text=verse.attribution_line, anchor=anchor)
+
+        self.hadith_hdr_lbl.configure(text="حديث اليوم" if is_ar else "Hadith of the Day")
+        self.hadith_txt_lbl.configure(text=hadith.text, justify=justify, anchor=anchor)
+        self.hadith_meta_lbl.configure(
+            text=f"{hadith.grade} · {hadith.takhrij}",
+            justify=justify,
+            anchor=anchor,
+        )
+        self.hadith_src_lbl.configure(text=hadith.attribution_line, anchor=anchor)
+        self.hadith_more_btn.set_text(("إخفاء" if self._hadith_expanded else "المزيد") if is_ar else ("Less" if self._hadith_expanded else "More"))
+        if self._hadith_expanded:
+            self.hadith_exp_lbl.configure(text=hadith.explanation, justify=justify, anchor=anchor)
+        self._resize_to_fit()
+
+    def _apply_adhan_voice_config(self) -> None:
+        voice = str(self.config.get("adhan_voice", "auto"))
+        custom_path = str(self.config.get("adhan_custom_path", "")).strip()
+        if voice == "custom" and custom_path:
+            self.beeper.set_adhan_audio_path(custom_path)
+        else:
+            self.beeper.set_adhan_audio_path(None)
+
     def _trigger_alert_ui_and_sound(self, alert: ActiveAlert, send_toast: bool = True) -> None:
         self._active_alert = alert
-        live_adhan = self._station.supports_live_adhan
+        live_adhan = False
+        self._apply_adhan_voice_config()
+        self._refresh_daily_content_async()
         should_play = self.radio_coordinator.on_alert_triggered(
             alert.kind,
             self.radio,
@@ -2126,6 +2412,8 @@ class PrayerWidgetApp:
         self.schedule_mgr.clear_cache()
         self._load_today_schedule(boot=False)
         self._sync_location_broadcast()
+        self._apply_adhan_voice_config()
+        self._refresh_daily_content_async()
         now = dt.datetime.now().astimezone()
         self._update_countdown_banner(now)
         self._refresh_row_statuses(now)
@@ -2138,6 +2426,8 @@ class PrayerWidgetApp:
         self.schedule_mgr.clear_cache()
         self._load_today_schedule(boot=False)
         self._sync_location_broadcast()
+        self._apply_adhan_voice_config()
+        self._refresh_daily_content_async()
         new_theme = str(new_cfg.get("theme", self._theme_key))
         if new_theme != self._theme_key:
             self._apply_theme(new_theme, persist=False)

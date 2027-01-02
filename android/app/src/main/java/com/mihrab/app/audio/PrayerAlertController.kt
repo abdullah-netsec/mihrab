@@ -94,13 +94,9 @@ class PrayerAlertController(private val context: Context) {
         releaseAudioTrack()
     }
 
-    private fun startAdhanOrChime(intervalSec: Double, station: BroadcastStation) {
+    private fun startAdhanOrChime(intervalSec: Double, @Suppress("UNUSED_PARAMETER") station: BroadcastStation) {
         stopSoundOnly()
         alertJob = scope.launch {
-            if (station.supportsLiveAdhan) {
-                val streamPlayed = tryPlayLiveStreamForAdhan(station.url)
-                if (streamPlayed || !isActive) return@launch
-            }
             val rawPlayed = tryPlayLocalAdhanMp3()
             if (rawPlayed || !isActive) return@launch
             playSingleChime(AlertKind.ADHAN)

@@ -237,6 +237,15 @@ class BeepAlarmController:
         with self._lock:
             self._quran_radio_url = quran_radio_url
 
+    def set_adhan_audio_path(self, audio_path: Optional[str | Path]) -> None:
+        """Set a custom Adhan audio file path, or None/empty to restore the bundled default."""
+        with self._lock:
+            if audio_path:
+                p = Path(audio_path)
+                self._adhan_audio_path = p if p.is_file() else DEFAULT_ADHAN_AUDIO_PATH
+            else:
+                self._adhan_audio_path = DEFAULT_ADHAN_AUDIO_PATH
+
     def start(
         self,
         mode: str = "adhan",
