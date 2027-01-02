@@ -1153,10 +1153,10 @@ class PrayerWidgetApp:
         f_disp = self._fonts["display"]
         f_body = self._fonts["body"]
 
-        self.outer = tk.Frame(self.root, bg=t["bg_main"], padx=s(16), pady=s(12))
+        self.outer = tk.Frame(self.root, bg=t["bg_main"], padx=s(20), pady=s(16))
         self.outer.pack(fill="both", expand=True)
 
-        # 1. Top Calm Header (draggable)
+        # 1. Quiet Editorial Top Bar (draggable): مِحراب / Mihrab  |  EN / العربية  |  Theme  |  Settings
         self.header_frame = tk.Frame(self.outer, bg=t["bg_main"], cursor=DRAG_CURSOR)
         self.header_frame.pack(fill="x")
         self._bind_drag(self.header_frame)
@@ -1166,33 +1166,49 @@ class PrayerWidgetApp:
         self._bind_drag(title_group)
 
         self.emblem_lbl = tk.Label(title_group, bg=t["bg_main"], bd=0, cursor=DRAG_CURSOR)
-        self.emblem_lbl.pack(side="left", padx=(0, s(7)))
+        self.emblem_lbl.pack(side="left", padx=(0, s(6)))
         self._bind_drag(self.emblem_lbl)
+
+        self.subtitle_ar_lbl = tk.Label(
+            title_group,
+            text="مِحراب",
+            font=(f_disp, 13, "bold"),
+            fg=t["fg_primary"],
+            bg=t["bg_main"],
+            cursor=DRAG_CURSOR,
+        )
+        self.subtitle_ar_lbl.pack(side="left")
+        self._bind_drag(self.subtitle_ar_lbl)
 
         self.title_lbl = tk.Label(
             title_group,
-            text="Mihrab",
-            font=(f_disp, 11, "bold"),
-            fg=t["accent_primary"],
+            text=" / Mihrab",
+            font=(f_disp, 13),
+            fg=t["fg_secondary"],
             bg=t["bg_main"],
             cursor=DRAG_CURSOR,
         )
         self.title_lbl.pack(side="left")
         self._bind_drag(self.title_lbl)
 
-        self.subtitle_ar_lbl = tk.Label(
-            title_group,
-            text="· مِحراب",
-            font=(f_body, 9),
-            fg=t["accent_warm"],
-            bg=t["bg_main"],
-            cursor=DRAG_CURSOR,
-        )
-        self.subtitle_ar_lbl.pack(side="left", padx=(s(5), 0))
-        self._bind_drag(self.subtitle_ar_lbl)
-
         self.ctrl_frame = tk.Frame(self.header_frame, bg=t["bg_main"])
         self.ctrl_frame.pack(side="right")
+
+        self.lang_btn = SoftButton(
+            self.ctrl_frame,
+            text="العربية" if str(self.config.get("language", "en")) == "en" else "EN",
+            command=self._toggle_language,
+            font=(f_body, 8, "bold"),
+            outer_bg=t["bg_main"],
+            bg=t["btn_bg"],
+            hover_bg=t["btn_hover"],
+            fg=t["fg_primary"],
+            border_color=t["border_subtle"],
+            padx=s(10),
+            pady=s(4),
+            radius=s(8),
+        )
+        self.lang_btn.pack(side="left", padx=(0, s(6)))
 
         self.theme_btn = SoftButton(
             self.ctrl_frame,
@@ -1206,7 +1222,7 @@ class PrayerWidgetApp:
             border_color=t["border_subtle"],
             padx=s(10),
             pady=s(4),
-            radius=s(9),
+            radius=s(8),
         )
         self.theme_btn.pack(side="left", padx=(0, s(6)))
 
@@ -1222,24 +1238,28 @@ class PrayerWidgetApp:
             border_color=t["border_subtle"],
             padx=s(10),
             pady=s(4),
-            radius=s(9),
+            radius=s(8),
         )
         self.settings_btn.pack(side="left")
 
-        # 1.5 Mosque Skyline Banner (draggable)
-        self.mosque_banner = MosqueSkylineBanner(
-            self.outer,
-            theme=t,
-            height=s(64),
-            radius=s(14),
-            cursor=DRAG_CURSOR,
-        )
-        self.mosque_banner.pack(fill="x", pady=(s(10), s(6)))
-        self._bind_drag(self.mosque_banner)
+        # Top hairline divider
+        self.top_div = tk.Frame(self.outer, bg=t["border_subtle"], height=1)
+        self.top_div.pack(fill="x", pady=(s(10), s(12)))
 
-        # 2. Clock & Date Block (draggable)
-        self.clock_section = tk.Frame(self.outer, bg=t["bg_main"], cursor=DRAG_CURSOR)
-        self.clock_section.pack(fill="x", pady=(s(2), s(10)))
+        # Two-Column Swiss Timetable Grid
+        self.columns_frame = tk.Frame(self.outer, bg=t["bg_main"])
+        self.columns_frame.pack(fill="both", expand=True)
+        self.columns_frame.columnconfigure(0, weight=5, minsize=s(320))
+        self.columns_frame.columnconfigure(1, weight=7, minsize=s(390))
+
+        self.left_col = tk.Frame(self.columns_frame, bg=t["bg_main"])
+        self.left_col.grid(row=0, column=0, sticky="nsew", padx=(0, s(16)))
+        self.right_col = tk.Frame(self.columns_frame, bg=t["bg_main"])
+        self.right_col.grid(row=0, column=1, sticky="nsew")
+
+        # 2. Clock & Date Block (Left Column, draggable)
+        self.clock_section = tk.Frame(self.left_col, bg=t["bg_main"], cursor=DRAG_CURSOR)
+        self.clock_section.pack(fill="x", pady=(0, s(10)))
         self._bind_drag(self.clock_section)
 
         self.clock_row = tk.Frame(self.clock_section, bg=t["bg_main"], cursor=DRAG_CURSOR)
@@ -1291,21 +1311,19 @@ class PrayerWidgetApp:
         )
         self._bind_drag(self.hijri_lbl)
 
-        # 3. Next Prayer Mihrab Arch Hero Card
-        self.hero_card = MihrabArchCard(
-            self.outer,
+        # 3. Next Prayer Countdown Card (Left Column, flat editorial surface)
+        self.hero_card = RoundedFrame(
+            self.left_col,
             outer_bg=t["bg_main"],
-            fill_bg=t["bg_elevated"],
-            border_color=t["border_accent"],
-            arch_color=t["arch_stroke"],
-            gold_color=t["accent_warm"],
-            radius=s(14),
+            fill_bg=t["bg_surface"],
+            border_color=t["border_subtle"],
+            radius=s(8),
             pad_x=s(16),
-            pad_y=s(12),
+            pad_y=s(14),
         )
         self.hero_card.pack(fill="x")
 
-        hero_top = tk.Frame(self.hero_card.body, bg=t["bg_elevated"])
+        hero_top = tk.Frame(self.hero_card.body, bg=t["bg_surface"])
         hero_top.pack(fill="x")
         self.hero_top = hero_top
 
@@ -1314,7 +1332,7 @@ class PrayerWidgetApp:
             text="Next Prayer",
             font=(f_body, 8, "bold"),
             fg=t["accent_primary"],
-            bg=t["bg_elevated"],
+            bg=t["bg_surface"],
         )
         self.next_badge_lbl.pack(side="left")
 
@@ -1323,12 +1341,12 @@ class PrayerWidgetApp:
             text="",
             font=(f_body, 9),
             fg=t["fg_secondary"],
-            bg=t["bg_elevated"],
+            bg=t["bg_surface"],
         )
         self.next_time_lbl.pack(side="right")
 
-        hero_mid = tk.Frame(self.hero_card.body, bg=t["bg_elevated"])
-        hero_mid.pack(fill="x", pady=(s(3), s(10)))
+        hero_mid = tk.Frame(self.hero_card.body, bg=t["bg_surface"])
+        hero_mid.pack(fill="x", pady=(s(4), s(10)))
         self.hero_mid = hero_mid
 
         self.next_name_lbl = tk.Label(
@@ -1336,35 +1354,35 @@ class PrayerWidgetApp:
             text="—",
             font=(f_disp, 15, "bold"),
             fg=t["fg_primary"],
-            bg=t["bg_elevated"],
+            bg=t["bg_surface"],
         )
         self.next_name_lbl.pack(side="left", anchor="s")
 
         self.countdown_lbl = tk.Label(
             hero_mid,
             text="--:--:--",
-            font=(f_disp, 17, "bold"),
+            font=(f_disp, 18, "bold"),
             fg=t["accent_primary"],
-            bg=t["bg_elevated"],
+            bg=t["bg_surface"],
         )
         self.countdown_lbl.pack(side="right", anchor="s")
 
         self.progress_bar = CalmProgressBar(
             self.hero_card.body,
             height=s(5),
-            outer_bg=t["bg_elevated"],
+            outer_bg=t["bg_surface"],
             track_bg=t["track_bg"],
             fill_color=t["accent_primary"],
         )
         self.progress_bar.pack(fill="x")
 
-        # 4. Inline Check-In Alert Strip (packed dynamically before schedule_card when active)
+        # 4. Inline Alert Strip (packed dynamically in Left Column when active)
         self.inline_alert_card = RoundedFrame(
-            self.outer,
+            self.left_col,
             outer_bg=t["bg_main"],
             fill_bg=t["alert_adhan_bg"],
             border_color=t["alert_adhan_accent"],
-            radius=s(12),
+            radius=s(8),
             pad_x=s(12),
             pad_y=s(9),
         )
@@ -1393,17 +1411,17 @@ class PrayerWidgetApp:
         )
         self.inline_ack_btn.pack(side="right")
 
-        # 5. Prayer Schedule Card
+        # 5. Prayer Schedule Card (Right Column)
         self.schedule_card = RoundedFrame(
-            self.outer,
+            self.right_col,
             outer_bg=t["bg_main"],
             fill_bg=t["bg_surface"],
             border_color=t["border_subtle"],
-            radius=s(14),
+            radius=s(8),
             pad_x=s(12),
             pad_y=s(10),
         )
-        self.schedule_card.pack(fill="x", pady=(s(12), s(10)))
+        self.schedule_card.pack(fill="x", pady=(0, s(10)))
 
         table = self.schedule_card.body
         col_specs = [
@@ -1521,17 +1539,17 @@ class PrayerWidgetApp:
                 div.pack(fill="x", pady=s(1))
                 self._row_dividers.append(div)
 
-        # 5.5 Live Quran Radio Card
+        # 5.5 Live Quran Radio Card (Left Column)
         self.radio_card = RoundedFrame(
-            self.outer,
+            self.left_col,
             outer_bg=t["bg_main"],
             fill_bg=t["bg_surface"],
             border_color=t["border_subtle"],
-            radius=s(14),
+            radius=s(8),
             pad_x=s(14),
             pad_y=s(10),
         )
-        self.radio_card.pack(fill="x", pady=(0, s(10)))
+        self.radio_card.pack(fill="x", pady=(s(10), 0))
 
         rb = self.radio_card.body
         self.radio_top = tk.Frame(rb, bg=t["bg_surface"])
@@ -1641,15 +1659,15 @@ class PrayerWidgetApp:
         self._hadith_expanded = False
 
         self.daily_card = RoundedFrame(
-            self.outer,
+            self.right_col,
             outer_bg=t["bg_main"],
             fill_bg=t["bg_surface"],
             border_color=t["border_subtle"],
-            radius=s(14),
+            radius=s(8),
             pad_x=s(14),
             pad_y=s(10),
         )
-        self.daily_card.pack(fill="x", pady=(0, s(10)))
+        self.daily_card.pack(fill="x")
         db = self.daily_card.body
 
         self.verse_hdr_lbl = tk.Label(
@@ -1811,6 +1829,14 @@ class PrayerWidgetApp:
         self.pin_lbl.config(text=self._pin_text())
         self.save_config_cb(self.config)
 
+    def _toggle_language(self) -> None:
+        cur = str(self.config.get("language", "en"))
+        nxt = "ar" if cur == "en" else "en"
+        self.config["language"] = nxt
+        self.save_config_cb(self.config)
+        self.lang_btn.set_text("EN" if nxt == "ar" else "العربية")
+        self._refresh_daily_content_async()
+
     def _cycle_theme(self) -> None:
         new_key = next_theme_key(self._theme_key)
         self._apply_theme(new_key, persist=True)
@@ -1830,11 +1856,15 @@ class PrayerWidgetApp:
         self.outer.configure(bg=t["bg_main"])
         self.header_frame.configure(bg=t["bg_main"])
         self.ctrl_frame.configure(bg=t["bg_main"])
-        self.title_lbl.configure(fg=t["accent_primary"], bg=t["bg_main"])
-        self.subtitle_ar_lbl.configure(fg=t["accent_warm"], bg=t["bg_main"])
+        self.top_div.configure(bg=t["border_subtle"])
+        self.columns_frame.configure(bg=t["bg_main"])
+        self.left_col.configure(bg=t["bg_main"])
+        self.right_col.configure(bg=t["bg_main"])
+        self.title_lbl.configure(fg=t["fg_secondary"], bg=t["bg_main"])
+        self.subtitle_ar_lbl.configure(fg=t["fg_primary"], bg=t["bg_main"])
         self.emblem_lbl.master.configure(bg=t["bg_main"])
-        self.mosque_banner.set_theme(t)
 
+        self.lang_btn.set_colors(t["bg_main"], t["btn_bg"], t["btn_hover"], t["fg_primary"], t["border_subtle"])
         self.theme_btn.set_text(t["short_label"])
         self.theme_btn.set_colors(t["bg_main"], t["btn_bg"], t["btn_hover"], t["fg_secondary"], t["border_subtle"])
         self.settings_btn.set_colors(t["bg_main"], t["btn_bg"], t["btn_hover"], t["btn_fg"], t["border_subtle"])
@@ -1846,19 +1876,13 @@ class PrayerWidgetApp:
         self.date_lbl.configure(fg=t["fg_secondary"], bg=t["bg_main"])
         self.hijri_lbl.configure(fg=t["accent_primary"], bg=t["bg_main"])
 
-        self.hero_card.set_colors(
-            t["bg_main"],
-            t["bg_elevated"],
-            t["border_accent"],
-            t["arch_stroke"],
-            t["accent_warm"],
-        )
-        self.hero_top.configure(bg=t["bg_elevated"])
-        self.hero_mid.configure(bg=t["bg_elevated"])
-        self.next_badge_lbl.configure(bg=t["bg_elevated"])
-        self.next_time_lbl.configure(fg=t["fg_secondary"], bg=t["bg_elevated"])
-        self.next_name_lbl.configure(fg=t["fg_primary"], bg=t["bg_elevated"])
-        self.countdown_lbl.configure(bg=t["bg_elevated"])
+        self.hero_card.set_colors(t["bg_main"], t["bg_surface"], t["border_subtle"])
+        self.hero_top.configure(bg=t["bg_surface"])
+        self.hero_mid.configure(bg=t["bg_surface"])
+        self.next_badge_lbl.configure(bg=t["bg_surface"])
+        self.next_time_lbl.configure(fg=t["fg_secondary"], bg=t["bg_surface"])
+        self.next_name_lbl.configure(fg=t["fg_primary"], bg=t["bg_surface"])
+        self.countdown_lbl.configure(bg=t["bg_surface"])
 
         self.schedule_card.set_colors(t["bg_main"], t["bg_surface"], t["border_subtle"])
         self.table_header.configure(bg=t["bg_surface"])
@@ -2195,7 +2219,7 @@ class PrayerWidgetApp:
 
         self._style_inline_alert(alert)
         if not self._inline_visible:
-            self.inline_alert_card.pack(fill="x", pady=(self._s(10), 0), before=self.schedule_card)
+            self.inline_alert_card.pack(fill="x", pady=(self._s(10), 0), before=self.radio_card)
             self._inline_visible = True
             self._resize_to_fit()
 
